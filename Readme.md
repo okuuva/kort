@@ -10,7 +10,8 @@ A mapping tool for Valheim's hardcore / nomap mode.
 
 Kort was developed during [Jotunheim's](https://valheimservers.net/listing/jotunheim) "hardcore" nomap/noportal era, as a support tool for the adventures of a small group of Viking friends.
 
-The core mapping loop is very simple: move to a location, press F5, type `pos`, and enter coordinates into kort. Move a ways along the shore, repeat.
+The core mapping loop is very simple: move to a location, type `/pos` in chat (or `pos` in the F5 console), and enter the X and Z coordinates into kort (skipping the middle Y elevation value).
+Move a ways along the shore, repeat.
 
 As kortographers run this loop, regions of the Valheim World will begin to emerge.
 

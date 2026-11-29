@@ -23,7 +23,7 @@ const Ping = ({ setActivePoint, setPingPoints, pingPoints, headers }) => {
         <div id="ping">
             <form id="pingform" onSubmit={handlePingSubmit}>
                 <label htmlFor="px">x</label><input id="px" name="px" type="number" min="-10000" max="10000" required />
-                <label htmlFor="py">y</label><input id="py" name="py" type="number" min="-10000" max="10000" required />
+                <label htmlFor="py">z</label><input id="py" name="py" type="number" min="-10000" max="10000" required />
                 <input type="submit" hidden />
             </form>
         </div>
