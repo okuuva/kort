@@ -31,6 +31,8 @@ func NewRouter(svc *Service) *Router {
 	r.Group(func(r chi.Router) {
 		r.Use(
 			middleware.Logger,
+			svc.noStore,
+			svc.requireSameOrigin,
 			svc.auth,
 		)
 
@@ -59,23 +61,65 @@ func NewRouter(svc *Service) *Router {
 		r.Route("/ping", func(r chi.Router) {
 			r.Put("/", svc.pingPoint)
 		})
+
+		if svc.cfg.RequireAuth {
+			r.Route("/polys", func(r chi.Router) {
+				r.Get("/", svc.getPolys)
+			})
+		}
 	})
 
-	// Unauthenticated routes
+	// Unauthenticated auth/session routes
 	r.Group(func(r chi.Router) {
 		r.Use(
 			middleware.Logger,
+			svc.noStore,
+			svc.requireSameOrigin,
 		)
 
-		r.Post("/login", svc.login)
+		r.Get("/session", svc.session)
+		r.Post("/logout", svc.logout)
 
-		r.Route("/polys", func(r chi.Router) {
-			r.Get("/", svc.getPolys)
-		})
+		if !svc.cfg.DiscordEnabled() {
+			r.With(svc.limitAuth).Post("/login", svc.login)
+		}
 	})
 
-	// Event stream. Auth not yet supported
-	r.Mount("/events", svc.events)
+	// Discord OAuth routes use a path-only logger so OAuth codes/states are not logged.
+	if svc.cfg.DiscordEnabled() {
+		r.Group(func(r chi.Router) {
+			r.Use(
+				svc.oauthLogger,
+				svc.noStore,
+				svc.limitDiscord,
+			)
+			r.Get("/auth/discord", svc.discordLogin)
+			r.Get("/auth/discord/callback", svc.discordCallback)
+		})
+	}
+
+	// Public map reads when auth is not required
+	if !svc.cfg.RequireAuth {
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Logger)
+			r.Route("/polys", func(r chi.Router) {
+				r.Get("/", svc.getPolys)
+			})
+		})
+	}
+
+	// Event stream
+	if svc.cfg.RequireAuth {
+		r.Group(func(r chi.Router) {
+			r.Use(svc.noStore, svc.auth)
+			r.Mount("/events", http.HandlerFunc(svc.streamEvents))
+		})
+	} else {
+		r.Group(func(r chi.Router) {
+			r.Use(svc.noStore)
+			r.Mount("/events", svc.events)
+		})
+	}
 
 	// File server
 	r.Mount("/", http.FileServer(http.Dir("static")))

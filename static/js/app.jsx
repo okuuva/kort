@@ -1,47 +1,91 @@
 
+const authErrors = {
+    not_member: "You must be a member of the Discord server to log in",
+    cancelled: "Discord login cancelled",
+    invalid_state: "Login expired, please try again",
+    failed: "Discord login failed",
+};
+
 const App = () => {
     const [polys, setPolys] = React.useState();
     const [activePolyId, setActivePolyId] = React.useState("");
     const [activePoint, setActivePoint] = React.useState();
     const [pingPoints, setPingPoints] = React.useState([]);
     const [otherPingPoints, setOtherPingPoints] = React.useState([]);
-    const [bearer, setBearer] = React.useState(localStorage.getItem("token"));
+    const [user, setUser] = React.useState(null);
+    const [sessionLoaded, setSessionLoaded] = React.useState(false);
+    const [discordAuth, setDiscordAuth] = React.useState(false);
+    const [requireAuth, setRequireAuth] = React.useState(false);
     const [isLoading, setIsLoading] = React.useState(true);
     const [users, setUsers] = React.useState();
-    const [userId, setUserId] = React.useState();
     const [pointStream, setPointStream] = React.useState();
     const [loginError, setLoginError] = React.useState("");
+    const [logoutError, setLogoutError] = React.useState("");
 
-    const headers = { "Content-Type": "application/json" }
-    if (bearer) {
-        headers["Authorization"] = `Bearer ${bearer}`;
-    }
+    const userId = user ? user.id : undefined;
+    const headers = { "Content-Type": "application/json" };
 
     function clearAuth(error) {
         localStorage.removeItem("token");
-        setBearer(null);
+        setUser(null);
         setUsers(undefined);
-        setUserId(undefined);
+        setPingPoints([]);
+        setOtherPingPoints([]);
+        setLogoutError("");
+        if (requireAuth) {
+            setPolys(undefined);
+            setActivePolyId("");
+        }
         setLoginError(error || "");
     }
 
-    React.useEffect(() => {
-        if (!bearer) return;
-
-        try {
-            const token = JSON.parse(atob(bearer.trim()));
-            if (!token || !token.i) {
-                throw new Error("missing user id");
+    function handleLogout() {
+        setLogoutError("");
+        fetch("/logout", { method: "POST" }).then(res => {
+            if (!res.ok) {
+                throw new Error(res.statusText);
             }
-            setUserId(token.i);
-        } catch (err) {
-            console.log("removing bad token");
-            clearAuth("Invalid login token");
-        }
-    }, [bearer]);
+            clearAuth();
+        }).catch(() => {
+            setLogoutError("Logout failed, please try again");
+        });
+    }
 
     React.useEffect(() => {
-        if (!bearer) {
+        localStorage.removeItem("token");
+
+        const params = new URLSearchParams(window.location.search);
+        const authErr = params.get("auth_error");
+        if (authErr) {
+            setLoginError(authErrors[authErr] || authErrors.failed);
+            window.history.replaceState({}, "", window.location.pathname);
+        }
+
+        let cancelled = false;
+        fetch("/session").then(res => {
+            if (!res.ok) {
+                throw new Error(res.statusText);
+            }
+            return res.json();
+        }).then(json => {
+            if (cancelled) return;
+            setUser(json.user || null);
+            setDiscordAuth(Boolean(json.discord));
+            setRequireAuth(Boolean(json.requireAuth));
+            setSessionLoaded(true);
+        }).catch(err => {
+            console.error("failed to load session", err);
+            if (!cancelled) {
+                setSessionLoaded(true);
+                setIsLoading(false);
+            }
+        });
+
+        return () => { cancelled = true; };
+    }, []);
+
+    React.useEffect(() => {
+        if (!user) {
             if (pointStream) {
                 pointStream.close();
                 setPointStream(undefined);
@@ -74,7 +118,7 @@ const App = () => {
             setPointStream(stream);
             return
         }
-    }, [pointStream, bearer]);
+    }, [pointStream, user]);
 
 
     function handleLoginSubmit(e) {
@@ -107,20 +151,19 @@ const App = () => {
             return res.json();
         }).then(json => {
             if (json === undefined) return;
-            if (!json || !json.token) {
+            if (!json || !json.user) {
                 setLoginError("Login failed");
                 return;
             }
 
-            localStorage.setItem("token", json.token);
-            setBearer(json.token);
+            setUser(json.user);
         }).catch(() => {
             setLoginError("Login failed");
         });
     }
 
     React.useEffect(() => {
-        if (!bearer) return;
+        if (!user) return;
 
         let cancelled = false;
         fetch("/users", { headers: headers }).then(res => {
@@ -144,16 +187,33 @@ const App = () => {
         });
 
         return () => { cancelled = true; };
-    }, [bearer]);
+    }, [user]);
 
     React.useEffect(() => {
+        if (!sessionLoaded) return;
+        if (requireAuth && !user) {
+            setPolys(undefined);
+            setActivePolyId("");
+            setIsLoading(false);
+            return;
+        }
+
+        let cancelled = false;
         fetch("/polys", { headers: headers }).then(res => {
+            if (res.status === 401) {
+                if (!cancelled) {
+                    clearAuth("Session invalid, please log in again");
+                    setIsLoading(false);
+                }
+                return;
+            }
             if (!res.ok) {
                 throw new Error(res.statusText, res.body);
             }
 
             return res.json();
         }).then(json => {
+            if (cancelled || json === undefined) return;
             setPolys(json);
 
             if (json.length > 0) {
@@ -164,12 +224,23 @@ const App = () => {
             setTimeout(function () {
                 setIsLoading(false);
             }, 150);
+        }).catch(err => {
+            console.error("failed to load polys", err);
+            if (!cancelled) {
+                setIsLoading(false);
+            }
         });
-    }, [bearer]);
+
+        return () => { cancelled = true; };
+    }, [sessionLoaded, user, requireAuth]);
 
     function append(point) {
         return fetch(`/points/${activePolyId}`, { body: JSON.stringify([point]), method: "PUT", headers: headers })
             .then(res => {
+                if (res.status === 401) {
+                    clearAuth("Session invalid, please log in again");
+                    throw new Error(res.statusText, res.body);
+                }
                 if (!res.ok) {
                     throw new Error(res.statusText, res.body);
                 }
@@ -210,6 +281,10 @@ const App = () => {
     function remove(p, i) {
         return fetch(`/point/${p}/${i}`, { method: "DELETE", headers: headers })
             .then(res => {
+                if (res.status === 401) {
+                    clearAuth("Session invalid, please log in again");
+                    throw new Error(res.statusText, res.body);
+                }
                 if (!res.ok) {
                     throw new Error(res.statusText, res.body);
                 }
@@ -264,21 +339,26 @@ const App = () => {
     return (
         <div>
             <Cartograph polys={polys} activePoint={activePoint} pingPoints={pingPoints} otherPingPoints={otherPingPoints} getUser={getUser} />
-            {bearer && <button type="button" id="logout" title="Log out" onClick={() => clearAuth()}>Logout</button>}
+            {user && <button type="button" id="logout" title="Log out" onClick={handleLogout}>Logout</button>}
+            {user && logoutError && <div id="logouterror">{logoutError}</div>}
             <Compass />
-            {bearer && <Ping {...pingProps} />}
-            {bearer && <Sidebar {...sidebarProps}>
+            {user && <Ping {...pingProps} />}
+            {user && <Sidebar {...sidebarProps}>
                 <PolyList polys={polys} {...polyListProps} />
             </Sidebar>}
-            {!bearer &&
+            {sessionLoaded && !user &&
                 <div id="login">
-                    <form id="loginform" onSubmit={handleLoginSubmit}>
-                        <label htmlFor="username">Username</label>
-                        <input id="username" name="username" type="text" autoComplete="username" />
-                        <label htmlFor="password">Password</label>
-                        <input id="password" name="password" type="password" autoComplete="current-password" />
-                        <input type="submit" value="Login" />
-                    </form>
+                    {discordAuth ? (
+                        <a id="discord-login" href="/auth/discord">Login with Discord</a>
+                    ) : (
+                        <form id="loginform" onSubmit={handleLoginSubmit}>
+                            <label htmlFor="username">Username</label>
+                            <input id="username" name="username" type="text" autoComplete="username" />
+                            <label htmlFor="password">Password</label>
+                            <input id="password" name="password" type="password" autoComplete="current-password" />
+                            <input type="submit" value="Login" />
+                        </form>
+                    )}
                     {loginError && <div id="loginerror">{loginError}</div>}
                 </div>}
             {isLoading && <div id="loading"><span className="loader"></span></div>}

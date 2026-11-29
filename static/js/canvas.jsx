@@ -82,14 +82,18 @@ const Cartograph = ({ polys, activePoint, pingPoints, otherPingPoints, getUser }
     }, [dimensions, cRef]);
 
     React.useEffect(() => {
-        if (polys === undefined || polys.length === 0) return
+        if (canvas === undefined) return
 
         // Remove all existing objects
         // This fixes double (or worse...) drawing
         // objects as things change.
         if (polyObjects !== undefined) {
             canvas.remove(...polyObjects);
+            setPolyObjects(undefined);
+            canvas.requestRenderAll();
         }
+
+        if (polys === undefined || polys.length === 0) return
 
         // Settings
         const opts = {

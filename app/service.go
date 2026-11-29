@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"mime"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/bmhatfield/sse"
@@ -20,36 +22,30 @@ const (
 )
 
 type Service struct {
-	store  *Store
-	events *sse.EventServer
+	store          *Store
+	events         *sse.EventServer
+	cfg            AuthConfig
+	sessionSecret  []byte
+	httpClient     *http.Client
+	streamsMu      sync.Mutex
+	streamSeq      uint64
+	streams        map[string]map[uint64]context.CancelFunc
+	authLimiter    *rateLimiter
+	discordLimiter *rateLimiter
 }
 
 func (s *Service) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := r.Header.Get("Authorization")
-		if h == "" {
-			http.Error(w, "missing authorization header", http.StatusUnauthorized)
-			return
-		}
-
-		b, err := DecodeBearer(h)
+		u, sess, err := s.authenticateRequest(r)
 		if err != nil {
-			http.Error(w, "bearer token invalid format", http.StatusUnauthorized)
-			return
-		}
-
-		u, err := s.store.Users().Get(b.UserID)
-		if err != nil {
-			http.Error(w, "no such user", http.StatusUnauthorized)
-			return
-		}
-
-		if err := u.VerifyToken(b.Token); err != nil {
-			http.Error(w, "token invalid", http.StatusUnauthorized)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 
 		ctx := context.WithValue(r.Context(), UserContextKey, u)
+		if sess != nil {
+			ctx = context.WithValue(ctx, SessionContextKey, sess)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -60,13 +56,12 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	Token string `json:"token"`
+	User *User `json:"user"`
 }
 
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var req LoginRequest
-	if err := s.decode(r, &req); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
+	if !s.decodeJSON(w, r, &req) {
 		return
 	}
 
@@ -83,8 +78,12 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 
 	for _, u := range users {
 		if u.Name == req.Username && u.VerifyToken(req.Password) == nil {
+			if err := s.setSessionCookie(w, r, u.UserID); err != nil {
+				s.error(w, err)
+				return
+			}
 			s.encode(w, LoginResponse{
-				Token: EncodeBearer(u.UserID, req.Password),
+				User: u,
 			}, nil)
 			return
 		}
@@ -103,8 +102,19 @@ func (s *Service) encode(w http.ResponseWriter, v any, err error) {
 	s.error(w, json.NewEncoder(w).Encode(v))
 }
 
-func (s *Service) decode(r *http.Request, v any) error {
-	return json.NewDecoder(r.Body).Decode(v)
+func (s *Service) decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if r.Header.Get("Authorization") == "" {
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+			return false
+		}
+	}
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 func (s *Service) error(w http.ResponseWriter, err error) {
@@ -146,9 +156,7 @@ func (s *Service) newPoly(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var up NewPolyData
-	err := s.decode(r, &up)
-	if err != nil {
-		s.error(w, err)
+	if !s.decodeJSON(w, r, &up) {
 		return
 	}
 
@@ -158,7 +166,7 @@ func (s *Service) newPoly(w http.ResponseWriter, r *http.Request) {
 	}
 
 	t := NewPoly(up, uid)
-	t, err = s.store.Polys().New(t)
+	t, err := s.store.Polys().New(t)
 	s.encode(w, Identifier{ID: t.PolyID}, err)
 }
 
@@ -234,9 +242,7 @@ func (s *Service) addPoints(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "polyId")
 
 	var pts Points
-	err := s.decode(r, &pts)
-	if err != nil {
-		s.error(w, err)
+	if !s.decodeJSON(w, r, &pts) {
 		return
 	}
 
@@ -266,9 +272,7 @@ func (s *Service) pingPoint(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var pts Points
-	err := s.decode(r, &pts)
-	if err != nil {
-		s.error(w, err)
+	if !s.decodeJSON(w, r, &pts) {
 		return
 	}
 
@@ -301,14 +305,47 @@ func (s *Service) logActiveStreams(d time.Duration) {
 }
 
 func NewService(store *Store) *Service {
+	svc, err := NewServiceWithConfig(store, AuthConfig{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	return svc
+}
+
+func NewServiceWithConfig(store *Store, cfg AuthConfig) (*Service, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+
+	if cfg.DiscordEnabled() && !cfg.RequireAuth {
+		log.Printf("WARNING: Discord auth is enabled without --require-auth; /polys and /events remain publicly readable")
+	}
+
+	var secret []byte
+	if cfg.SessionSecret != "" {
+		secret = []byte(cfg.SessionSecret)
+	} else {
+		var err error
+		secret, err = store.GetOrCreateSecret("session_secret")
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	events := sse.NewEventServer()
 	events.Create(PointStream)
 
 	svc := &Service{
-		store:  store,
-		events: events,
+		store:          store,
+		events:         events,
+		cfg:            cfg,
+		sessionSecret:  secret,
+		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		streams:        make(map[string]map[uint64]context.CancelFunc),
+		authLimiter:    newRateLimiter(20, time.Minute),
+		discordLimiter: newRateLimiter(30, time.Minute),
 	}
 	go svc.logActiveStreams(1 * time.Minute)
 
-	return svc
+	return svc, nil
 }

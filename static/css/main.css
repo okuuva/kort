@@ -62,6 +62,20 @@ ul {
     background-color: #f1f1f1;
 }
 
+#logouterror {
+    position: absolute;
+    top: 30px;
+    right: 35px;
+    margin: 3px;
+    padding: 3px 6px;
+    background-color: snow;
+    color: indianred;
+    font-family: "ptserif";
+    font-size: 12px;
+    border: 1px solid indianred;
+    border-radius: 3px;
+}
+
 #login {
     position: absolute;
     top: 0px;
@@ -73,6 +87,24 @@ ul {
 
 #login input[type=submit] {
     margin-left: 5px;
+}
+
+#discord-login {
+    display: inline-block;
+    padding: 0 10px;
+    background-color: snow;
+    color: darkslategrey;
+    font-family: valheim;
+    font-size: 14px;
+    height: 28px;
+    line-height: 28px;
+    text-decoration: none;
+    border-radius: 5px;
+    border: 1px slategray solid;
+}
+
+#discord-login:hover {
+    background-color: #f1f1f1;
 }
 
 #loginerror {

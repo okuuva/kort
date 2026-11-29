@@ -63,6 +63,36 @@ See `./kort --help` for more
 
 See the [Point Exports](static/backup/Readme.md) page for sample points and backup `js` snippets.
 
+### Discord OAuth
+
+Kort can authenticate browser users through Discord and restrict login to members of a specific Discord server.
+No Discord bot or manual user whitelist is required, and existing `Authorization: Bearer` tokens from `./kort add-user` continue to work for CLI and API clients.
+
+1. **Create a Discord application and copy the Client ID and Client Secret:**
+   Open the [Discord Developer Portal](https://discord.com/developers/applications) and create an application (or select an existing one).
+   In **OAuth2**, copy the **Client ID** and click **Reset Secret** to generate and copy the **Client Secret**.
+2. **Add the Redirect URI:**
+   In **OAuth2 -> Redirects**, add `<public-url>/auth/discord/callback` (for example `https://kort.example.com/auth/discord/callback` or `http://localhost:3000/auth/discord/callback`) and save changes.
+3. **Copy your Discord Server (Guild) ID:**
+   In Discord, enable **Developer Mode** under **User Settings -> Advanced**, then right-click your server icon and select **Copy Server ID**.
+
+Start `kort` with those values set via environment variables (or the matching `--public-url`, `--discord-client-id`, `--discord-client-secret`, `--discord-guild-id`, `--require-auth`, and `--session-secret` flags):
+
+```bash
+KORT_PUBLIC_URL="https://kort.example.com" \
+KORT_DISCORD_CLIENT_ID="your-client-id" \
+KORT_DISCORD_CLIENT_SECRET="your-client-secret" \
+KORT_DISCORD_GUILD_ID="your-server-id" \
+KORT_REQUIRE_AUTH=true \
+./kort --listen 0.0.0.0:3000
+```
+
+- `KORT_REQUIRE_AUTH=true` (recommended for private maps, default `false`) also requires login to view the map (`/polys`) and live pings (`/events`); Kort logs a startup warning if Discord auth is enabled without it.
+- `KORT_SESSION_SECRET` (optional, at least 32 bytes when set) sets the HMAC key used to sign session cookies; if omitted, Kort generates a random key on first run and stores it in the database.
+- `KORT_PUBLIC_URL` can also be set in password mode (for example behind a TLS reverse proxy that does not send `X-Forwarded-Proto`) to enforce `Secure` session cookies and pin the allowed CSRF origin.
+- Browser sessions expire after 24 hours and are revoked immediately on logout or via `./kort revoke-sessions --id <user-id>` (or `--all`).
+- Discord users are created automatically on first login with `create` and `read` rights under ID `discord:<discord-user-id>`, and can be granted global edit/delete permissions with `./kort edit-permissions --id discord:<discord-user-id> -u -d`.
+
 ## Coming Soon
 
 - Multiplayer Live Point additions
