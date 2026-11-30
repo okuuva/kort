@@ -1,8 +1,13 @@
 package app
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"mime"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -26,6 +31,14 @@ func NewRouter(svc *Service) *Router {
 	r.Use(
 		middleware.Compress(5),
 	)
+
+	// Keep OAuth callback URLs out of the request logger.
+	r.Get("/auth/session", svc.sessionStatus)
+	if svc.discord != nil {
+		r.Get("/auth/discord/login", svc.discord.login)
+		r.Get(callbackPath, svc.discordCallback)
+		r.Post("/auth/logout", svc.discord.logout)
+	}
 
 	// Authenticated / logged routes
 	r.Group(func(r chi.Router) {
@@ -78,7 +91,44 @@ func NewRouter(svc *Service) *Router {
 	r.Mount("/events", svc.events)
 
 	// File server
-	r.Mount("/", http.FileServer(http.Dir("static")))
+	r.Mount("/", staticHandler(http.Dir("static")))
 
 	return &Router{mux: r, svc: svc}
+}
+
+func staticHandler(root http.FileSystem) http.Handler {
+	fallback := http.FileServer(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/index.html") {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		name := r.URL.Path
+		if strings.HasSuffix(name, "/") {
+			name += "index.html"
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || fi.IsDir() {
+			fallback.ServeHTTP(w, r)
+			return
+		}
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", fmt.Sprintf(`W/"%x"`, h.Sum(nil)[:16]))
+		http.ServeContent(w, r, fi.Name(), time.Time{}, f)
+	})
 }

@@ -45,7 +45,7 @@ const Sidebar = ({
     const [ptX, setPtX] = React.useState("");
     const [ptY, setPtY] = React.useState("");
     const [ptLabel, setPtLabel] = React.useState("");
-    const [ptBiome, setPtBiome] = React.useState("ocean");
+    const [ptBiome, setPtBiome] = React.useState("");
     const [bulkBiomeDirty, setBulkBiomeDirty] = React.useState(false);
     const [editError, setEditError] = React.useState("");
 
@@ -69,7 +69,7 @@ const Sidebar = ({
             setPtY("");
             setPtLabel("");
             if (validSelected.length === 0) {
-                setPtBiome("ocean");
+                setPtBiome("");
             }
         }
     }, [editing]);
@@ -80,7 +80,7 @@ const Sidebar = ({
 
         if (validSelected.length === 0) {
             setBulkBiomeDirty(false);
-            setPtBiome("ocean");
+            setPtBiome("");
             return;
         }
 
@@ -242,7 +242,7 @@ const Sidebar = ({
                         ) : [
                             <div key="pointrow" id="pointrow">
                                 <div><label htmlFor="x">x</label><input id="x" name="x" type="number" min="-10000" max="10000" required value={ptX} onChange={(e) => setPtX(e.target.value)} /></div>
-                                <div><label htmlFor="y">y</label><input id="y" name="y" type="number" min="-10000" max="10000" required value={ptY} onChange={(e) => setPtY(e.target.value)} /></div>
+                                <div><label htmlFor="y">z</label><input id="y" name="y" type="number" min="-10000" max="10000" required value={ptY} onChange={(e) => setPtY(e.target.value)} /></div>
                             </div>,
                             <div key="labelrow"><label htmlFor="label">Label</label><input type="text" id="label" name="label" autoComplete="off" value={ptLabel} onChange={(e) => setPtLabel(e.target.value)} /></div>,
                         ]}

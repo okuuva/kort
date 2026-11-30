@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/bmhatfield/kort/app"
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
 )
 
 func TestKortIntegration(t *testing.T) {
@@ -137,6 +139,114 @@ func TestKortIntegration(t *testing.T) {
 			require.Equal(t, edited, got, "point update response")
 			kort.readPoly(t, polyID, ownerAuth, ownerID, app.Points{edited, initial[1], initial[2]})
 		})
+	})
+}
+
+func TestCLIEnvVars(t *testing.T) {
+	root := t.TempDir()
+
+	t.Run("env vars populate flags and CLI flags take precedence", func(t *testing.T) {
+		t.Setenv("KORT_LISTEN", "127.0.0.1:4321")
+		t.Setenv("KORT_DB", "/tmp/env.db")
+		t.Setenv("KORT_DISCORD_CONFIG", "/tmp/env.toml")
+		t.Setenv("KORT_PUBLIC_ORIGIN", "https://env.example")
+
+		capture := func(args ...string) map[string]string {
+			t.Helper()
+			got := map[string]string{}
+			cmd := newKortApp()
+			cmd.Action = func(c *cli.Context) error {
+				for _, name := range []string{"listen", "db", "discord-config", "public-origin"} {
+					got[name] = c.String(name)
+				}
+				return nil
+			}
+			require.NoError(t, cmd.Run(append([]string{"kort"}, args...)))
+			return got
+		}
+
+		require.Equal(t, map[string]string{
+			"listen":         "127.0.0.1:4321",
+			"db":             "/tmp/env.db",
+			"discord-config": "/tmp/env.toml",
+			"public-origin":  "https://env.example",
+		}, capture())
+
+		require.Equal(t, map[string]string{
+			"listen":         "127.0.0.1:5432",
+			"db":             "/tmp/flag.db",
+			"discord-config": "/tmp/flag.toml",
+			"public-origin":  "https://flag.example",
+		}, capture(
+			"--listen", "127.0.0.1:5432",
+			"--db", "/tmp/flag.db",
+			"--discord-config", "/tmp/flag.toml",
+			"--public-origin", "https://flag.example",
+		))
+	})
+
+	t.Run("subcommands inherit KORT_DB", func(t *testing.T) {
+		db := filepath.Join(root, "sub.db")
+		t.Setenv("KORT_DB", db)
+
+		var out bytes.Buffer
+		cmd := newKortApp()
+		cmd.Writer = &out
+		cmd.ErrWriter = &out
+		require.NoError(t, cmd.Run([]string{"kort", "add-user", "--name", "envuser", "--token", "secret-token"}))
+		require.Contains(t, out.String(), " - bearer: ")
+		require.FileExists(t, db)
+	})
+
+	t.Run("server starts with KORT_* env vars including Discord auth", func(t *testing.T) {
+		config := filepath.Join(root, "discord.toml")
+		require.NoError(t, os.WriteFile(config, []byte("client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"@everyone\" = [\"r\"]\n"), 0600))
+
+		probe, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		addr := probe.Addr().String()
+		require.NoError(t, probe.Close())
+
+		t.Setenv("KORT_LISTEN", addr)
+		t.Setenv("KORT_DB", filepath.Join(root, "srv.db"))
+		t.Setenv("KORT_DISCORD_CONFIG", config)
+		t.Setenv("KORT_PUBLIC_ORIGIN", "https://kort.example")
+		t.Setenv("KORT_DISCORD_CLIENT_SECRET", "test-secret")
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- newKortApp().RunContext(ctx, []string{"kort"}) }()
+		t.Cleanup(func() {
+			cancel()
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Error("Kort did not stop after cancellation")
+			}
+		})
+
+		client := &http.Client{
+			Timeout:       time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		var location string
+		require.Eventually(t, func() bool {
+			resp, err := client.Get("http://" + addr + "/auth/discord/login")
+			if err != nil {
+				return false
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusSeeOther {
+				return false
+			}
+			location = resp.Header.Get("Location")
+			return location != ""
+		}, 3*time.Second, 25*time.Millisecond)
+
+		redirect, err := url.Parse(location)
+		require.NoError(t, err)
+		require.Equal(t, "https://kort.example/auth/discord/callback", redirect.Query().Get("redirect_uri"))
 	})
 }
 
