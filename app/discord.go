@@ -64,7 +64,7 @@ func validateRights(rights []AccessRight) error {
 func LoadDiscordAuth(path, origin, secret string) (*DiscordAuth, error) {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || origin != "https://"+parsed.Host {
-		return nil, errors.New("invalid public origin: Discord sign-in requires --public-origin with an HTTPS origin")
+		return nil, errors.New("invalid public origin: Discord sign-in requires --public-origin or KORT_PUBLIC_ORIGIN with an HTTPS origin")
 	}
 	if strings.TrimSpace(secret) == "" {
 		return nil, errors.New("KORT_DISCORD_CLIENT_SECRET is required")

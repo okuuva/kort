@@ -61,6 +61,10 @@ The server can be run with `./kort`, which will automatically start the api/web 
 
 See `./kort --help` for more
 
+Server flags can also be set through environment variables: `KORT_LISTEN`,
+`KORT_DB`, `KORT_DISCORD_CONFIG`, and `KORT_PUBLIC_ORIGIN` (CLI flags take
+precedence).
+
 See the [Point Exports](static/backup/Readme.md) page for sample points and backup `js` snippets.
 
 ## Discord sign-in
@@ -84,7 +88,8 @@ guild_id = "234567890123456789"
 ```
 
 Supply the client secret through `KORT_DISCORD_CLIENT_SECRET` and run
-`./kort --discord-config discord.toml --public-origin https://kort.example.com`.
+`./kort --discord-config discord.toml --public-origin https://kort.example.com`
+(or set `KORT_DISCORD_CONFIG` and `KORT_PUBLIC_ORIGIN`).
 Serve the browser-facing origin over HTTPS, for example through a reverse proxy,
 and omit the OAuth callback query string from proxy access logs. Rate limiting
 `/auth/discord/login` and `/auth/discord/callback` (for example with a reverse
