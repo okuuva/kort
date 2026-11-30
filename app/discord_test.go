@@ -190,3 +190,87 @@ func TestDiscordSignIn(t *testing.T) {
 	require.Equal(t, 401, res.StatusCode)
 	_ = res.Body.Close()
 }
+
+func TestDiscordAccessRules(t *testing.T) {
+	dir := t.TempDir()
+	load := func(body string) (*DiscordAuth, error) {
+		t.Helper()
+		path := filepath.Join(dir, "discord.toml")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0600))
+		return LoadDiscordAuth(path, "https://kort.example", "secret")
+	}
+
+	for _, invalid := range []string{
+		"client_id = \"1\"\nguild_id = \"2\"\n",
+		"client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"@everyone\" = [\"x\"]\n",
+		"client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"everyone\" = [\"r\"]\n",
+		"client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"2\" = [\"r\"]\n",
+		"client_id = \"1\"\nguild_id = \"2\"\n[users]\n\"not-a-snowflake\" = [\"r\"]\n",
+		"client_id = \"1\"\nguild_id = \"2\"\n[users]\n\"42\" = [\"x\"]\n",
+	} {
+		_, err := load(invalid)
+		require.Error(t, err)
+	}
+
+	var userBody, memberBody atomic.Value
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/token":
+			_, _ = fmt.Fprint(w, `{"access_token":"access","token_type":"Bearer"}`)
+		case "/users/@me":
+			_, _ = fmt.Fprint(w, userBody.Load().(string))
+		case "/users/@me/guilds/2/member":
+			body := memberBody.Load().(string)
+			if body == "missing" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprint(w, body)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer provider.Close()
+
+	signIn := func(tomlBody, profile, member string) (*User, error) {
+		t.Helper()
+		d, err := load(tomlBody)
+		require.NoError(t, err)
+		d.oauth.Endpoint.TokenURL = provider.URL + "/token"
+		d.api = provider.URL
+		userBody.Store(profile)
+		memberBody.Store(member)
+		return d.discordUser(httptest.NewRequest("GET", callbackPath, nil), "code", "verifier")
+	}
+
+	// "@everyone" = [] admits any verified guild member with baseline access.
+	everyoneOnly := "client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"@everyone\" = []\n"
+	u, err := signIn(everyoneOnly, `{"id":"42","username":"friend"}`, `{"roles":[]}`)
+	require.NoError(t, err)
+	require.Equal(t, "discord:42", u.UserID)
+	require.Empty(t, u.Rights)
+	_, err = signIn(everyoneOnly, `{"id":"42","username":"friend"}`, `{"pending":true,"roles":[]}`)
+	require.ErrorIs(t, err, errDiscordDenied)
+	_, err = signIn(everyoneOnly, `{"id":"42","username":"friend"}`, "missing")
+	require.ErrorIs(t, err, errDiscordDenied)
+
+	// [users] alone grants access only to listed guild members and respects pending screening.
+	usersOnly := "client_id = \"1\"\nguild_id = \"2\"\n[users]\n\"42\" = [\"d\", \"u\"]\n"
+	u, err = signIn(usersOnly, `{"id":"42","username":"admin"}`, `{"roles":[]}`)
+	require.NoError(t, err)
+	require.Equal(t, []AccessRight{Update, Delete}, u.Rights)
+	_, err = signIn(usersOnly, `{"id":"99","username":"other"}`, `{"roles":[]}`)
+	require.ErrorIs(t, err, errDiscordDenied)
+	_, err = signIn(usersOnly, `{"id":"42","username":"admin"}`, `{"pending":true,"roles":[]}`)
+	require.ErrorIs(t, err, errDiscordDenied)
+
+	// "@everyone", assigned [roles], and [users] combine in canonical permission order.
+	combined := "client_id = \"1\"\nguild_id = \"2\"\n[roles]\n\"@everyone\" = [\"r\"]\n\"3\" = [\"c\"]\n[users]\n\"42\" = [\"d\"]\n"
+	u, err = signIn(combined, `{"id":"42","username":"admin"}`, `{"roles":["3"]}`)
+	require.NoError(t, err)
+	require.Equal(t, []AccessRight{Create, Read, Delete}, u.Rights)
+	u, err = signIn(combined, `{"id":"99","username":"member"}`, `{"roles":[]}`)
+	require.NoError(t, err)
+	require.Equal(t, []AccessRight{Read}, u.Rights)
+}

@@ -66,16 +66,21 @@ See the [Point Exports](static/backup/Readme.md) page for sample points and back
 ## Discord sign-in
 
 Create a Discord application and register the exact redirect URI
-`https://kort.example.com/auth/discord/callback`. Use an assigned guild role ID
-for each entry in a TOML file:
+`https://kort.example.com/auth/discord/callback`. Configure access in a TOML
+file using assigned guild role IDs (or `"@everyone"` for all verified guild
+members) under `[roles]` and/or Discord user IDs under `[users]`:
 
 ```toml
 client_id = "123456789012345678"
 guild_id = "234567890123456789"
 
 [roles]
+"@everyone" = []
 "345678901234567890" = ["c", "r"]
 "456789012345678901" = ["u", "d"]
+
+[users]
+"567890123456789012" = ["c", "r", "u", "d"]
 ```
 
 Supply the client secret through `KORT_DISCORD_CLIENT_SECRET` and run
@@ -87,10 +92,14 @@ proxy) is recommended to avoid triggering Discord API rate limits. Restart Kort
 to apply configuration changes. Local token login is also available.
 
 Discord sign-in requires guild membership, completed membership screening, and
-a mapped role. Kort combines permissions from all matching roles. A role mapped
-to `[]` grants baseline access, including creating and managing one's own items
-and sending pings. Discord users have separate Kort identities from local users,
-and their rights are managed in TOML.
+at least one matching `[roles]` or `[users]` entry. Including `"@everyone"`
+under `[roles]` lets any verified guild member sign in with those permissions;
+omit it to restrict sign-in to specific roles or users. Kort combines
+permissions from `"@everyone"`, all matching roles, and any matching user
+entry. An empty permission list (`[]`) grants baseline access, including
+creating and managing one's own items and sending pings. Discord users have
+separate Kort identities from local users, and their rights are managed in
+TOML.
 
 Discord sessions use signed browser cookies that expire after eight hours and
 survive a server restart with the same Discord credentials and public origin.

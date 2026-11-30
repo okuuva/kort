@@ -49,7 +49,7 @@ const App = () => {
 
     React.useEffect(() => {
         if (!discordOutcome) return;
-        if (discordOutcome === "denied") setAuthError("Your Discord account needs an eligible role in the configured server.");
+        if (discordOutcome === "denied") setAuthError("Your Discord account is not allowed to sign in.");
         if (discordOutcome === "failed") setAuthError("Discord sign-in failed. Please try again.");
         window.history.replaceState(null, "", "/");
     }, []);

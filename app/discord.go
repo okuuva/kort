@@ -20,19 +20,21 @@ import (
 )
 
 const (
-	discordPrefix   = "discord:"
-	discordIssuer   = "https://discord.com"
-	sessionCookie   = "__Host-kort-session"
-	attemptCookie   = "__Host-kort-oauth"
-	callbackPath    = "/auth/discord/callback"
-	sessionLifetime = 8 * time.Hour
-	attemptLifetime = 5 * time.Minute
+	discordPrefix       = "discord:"
+	discordIssuer       = "https://discord.com"
+	discordEveryoneRole = "@everyone"
+	sessionCookie       = "__Host-kort-session"
+	attemptCookie       = "__Host-kort-oauth"
+	callbackPath        = "/auth/discord/callback"
+	sessionLifetime     = 8 * time.Hour
+	attemptLifetime     = 5 * time.Minute
 )
 
 type discordConfig struct {
 	ClientID string                   `toml:"client_id"`
 	GuildID  string                   `toml:"guild_id"`
 	Roles    map[string][]AccessRight `toml:"roles"`
+	Users    map[string][]AccessRight `toml:"users"`
 }
 
 type DiscordAuth struct {
@@ -48,6 +50,17 @@ func snowflake(id string) bool {
 	return err == nil && n != 0 && strconv.FormatUint(n, 10) == id
 }
 
+func validateRights(rights []AccessRight) error {
+	for _, right := range rights {
+		switch right {
+		case Create, Read, Update, Delete:
+		default:
+			return errors.New("unknown Kort permission in Discord configuration")
+		}
+	}
+	return nil
+}
+
 func LoadDiscordAuth(path, origin, secret string) (*DiscordAuth, error) {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || origin != "https://"+parsed.Host {
@@ -61,19 +74,24 @@ func LoadDiscordAuth(path, origin, secret string) (*DiscordAuth, error) {
 	if err != nil {
 		return nil, errors.New("unable to read Discord TOML configuration")
 	}
-	if len(meta.Undecoded()) != 0 || !snowflake(config.ClientID) || !snowflake(config.GuildID) || len(config.Roles) == 0 {
-		return nil, errors.New("invalid Discord configuration fields, IDs, or role map")
+	if len(meta.Undecoded()) != 0 || !snowflake(config.ClientID) || !snowflake(config.GuildID) ||
+		(len(config.Roles) == 0 && len(config.Users) == 0) {
+		return nil, errors.New("invalid Discord configuration fields, IDs, or access rules")
 	}
 	for role, rights := range config.Roles {
-		if !snowflake(role) || role == config.GuildID {
-			return nil, errors.New("invalid Discord role ID (use an assigned role)")
+		if role != discordEveryoneRole && (!snowflake(role) || role == config.GuildID) {
+			return nil, errors.New("invalid Discord role ID (use an assigned role or @everyone)")
 		}
-		for _, right := range rights {
-			switch right {
-			case Create, Read, Update, Delete:
-			default:
-				return nil, errors.New("unknown Kort permission in Discord role map")
-			}
+		if err := validateRights(rights); err != nil {
+			return nil, err
+		}
+	}
+	for userID, rights := range config.Users {
+		if !snowflake(userID) {
+			return nil, errors.New("invalid Discord user ID")
+		}
+		if err := validateRights(rights); err != nil {
+			return nil, err
 		}
 	}
 	key := hmac.New(sha256.New, []byte(secret))
@@ -181,9 +199,21 @@ func (d *DiscordAuth) discordUser(r *http.Request, code, verifier string) (*User
 	rights := make([]AccessRight, 0)
 	matched := false
 	seen := make(map[AccessRight]bool)
+	if mapped, ok := d.config.Roles[discordEveryoneRole]; ok {
+		matched = true
+		for _, right := range mapped {
+			seen[right] = true
+		}
+	}
 	for _, role := range member.Roles {
 		mapped, ok := d.config.Roles[role]
 		matched = matched || ok
+		for _, right := range mapped {
+			seen[right] = true
+		}
+	}
+	if mapped, ok := d.config.Users[profile.ID]; ok {
+		matched = true
 		for _, right := range mapped {
 			seen[right] = true
 		}

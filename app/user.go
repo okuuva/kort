@@ -90,7 +90,7 @@ func createUser(store *Store, name, token string) (*User, error) {
 
 func setUserRights(store *Store, id string, rights []AccessRight) error {
 	if strings.HasPrefix(id, discordPrefix) {
-		return errors.New("role mappings manage Discord permissions")
+		return errors.New("Discord configuration manages Discord permissions")
 	}
 	u, err := store.Users().Get(id)
 	if err != nil {
