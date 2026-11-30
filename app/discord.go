@@ -242,6 +242,7 @@ func (s *Service) sessionStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *DiscordAuth) logout(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Header.Get("Origin") != d.origin {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return

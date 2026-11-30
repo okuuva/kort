@@ -55,6 +55,7 @@ func (s *Service) authenticatedUser(r *http.Request) *User {
 
 func (s *Service) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		u := s.authenticatedUser(r)
 		if u == nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

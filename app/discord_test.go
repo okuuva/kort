@@ -145,6 +145,7 @@ func TestDiscordSignIn(t *testing.T) {
 	} {
 		res := request(tc.method, tc.path, tc.origin, tc.bearer, session)
 		require.Equal(t, tc.status, res.StatusCode)
+		require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
 		_ = res.Body.Close()
 	}
 
@@ -177,6 +178,7 @@ func TestDiscordSignIn(t *testing.T) {
 
 	res = request("POST", "/auth/logout", d.origin, "", session)
 	require.Equal(t, 204, res.StatusCode)
+	require.Equal(t, "no-store", res.Header.Get("Cache-Control"))
 	require.Len(t, res.Cookies(), 2)
 	require.Equal(t, sessionCookie, res.Cookies()[0].Name)
 	require.Equal(t, attemptCookie, res.Cookies()[1].Name)
