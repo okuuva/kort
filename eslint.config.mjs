@@ -26,12 +26,19 @@ export default [
                 fabric: "readonly",
                 intersect: "readonly",
                 distance: "readonly",
+                areaFillColor: "readonly",
+                biomeFillColors: "readonly",
+                defaultAreaFill: "readonly",
             },
         },
     },
     {
         files: ["static/js/{canvas,list}.jsx"],
         languageOptions: { globals: { biomeColor: "readonly" } },
+    },
+    {
+        files: ["static/js/sidebar.jsx"],
+        languageOptions: { globals: { biomeOptions: "readonly" } },
     },
     {
         files: ["static/js/app.jsx"],

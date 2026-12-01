@@ -1,16 +1,4 @@
 const MIXED_BIOME = "__mixed__";
-const biomeOptions = [
-    ["", "None"],
-    ["meadows", "Meadows"],
-    ["forest", "Black Forest"],
-    ["swamp", "Swamp"],
-    ["mountain", "Mountain"],
-    ["ocean", "Ocean"],
-    ["plains", "Plains"],
-    ["mistlands", "Mistlands"],
-    ["north", "Deep North"],
-    ["ashlands", "Ashlands"],
-];
 
 const Sidebar = ({
     children,

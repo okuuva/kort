@@ -2,14 +2,27 @@ const biomeColors = {
     "meadows": "yellowgreen",
     "forest": "forestgreen",
     "swamp": "peru",
-    "mountain": "silver",
+    "mountain": "#969BA1",
     "ocean": "steelblue",
-    "plains": "khaki",
-    "mistlands": "orchid",
-    "north": "lightsteelblue",
+    "plains": "gold",
+    "mistlands": "#6E52A8",
+    "north": "#32AED1",
     "ashlands": "crimson",
-    undefined: "slategray",
+    undefined: "#1B2A34",
 };
+
+const biomeOptions = [
+    ["", "General"],
+    ["ocean", "Water"],
+    ["meadows", "Meadows"],
+    ["forest", "Black Forest"],
+    ["swamp", "Swamp"],
+    ["mountain", "Mountain"],
+    ["plains", "Plains"],
+    ["mistlands", "Mistlands"],
+    ["ashlands", "Ashlands"],
+    ["north", "Deep North"],
+];
 
 const defaultAreaFill = "#FCFBFB";
 
@@ -17,17 +30,22 @@ const biomeFillColors = {
     "meadows": "#E9F4D2",
     "forest": "#CEE5CE",
     "swamp": "#F0DEC9",
-    "mountain": "#E4E4E4",
+    "mountain": "#E6E8EA",
     "ocean": "#E5F3FF",
     "plains": "#FAF3C8",
-    "mistlands": "#F5DCF4",
-    "north": "#DCE3ED",
+    "mistlands": "#E4DEF2",
+    "north": "#D4EFF7",
     "ashlands": "#F8D0D8",
 };
 
 function biomeColor(name) {
     return biomeColors[name] || biomeColors[undefined];
-};
+}
+
+function biomeLabel(name) {
+    const found = biomeOptions.find(opt => opt[0] === (name || ""));
+    return found ? found[1] : "General";
+}
 
 function areaFillColor(points) {
     if (!points || points.length === 0) return defaultAreaFill;
