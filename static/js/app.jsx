@@ -1,4 +1,3 @@
-
 const App = () => {
     const [polys, setPolys] = React.useState();
     const [activePolyId, setActivePolyId] = React.useState("");
@@ -18,23 +17,39 @@ const App = () => {
     const [selected, setSelected] = React.useState([]);
     const [lastSelected, setLastSelected] = React.useState(null);
     const [drawKind, setDrawKind] = React.useState("");
+    const [drawTargetPolyId, setDrawTargetPolyId] = React.useState("");
     const [drawPoints, setDrawPoints] = React.useState([]);
     const [drawBiome, setDrawBiome] = React.useState("");
     const [drawLabel, setDrawLabel] = React.useState("");
     const [drawError, setDrawError] = React.useState("");
     const [drawSaving, setDrawSaving] = React.useState(false);
 
+    const sidebarOpenKey = "sidebar-open";
+    const [sidebarOpen, setSidebarOpen] = React.useState(() => {
+        const saved = localStorage.getItem(sidebarOpenKey);
+        return saved === null || saved === "true";
+    });
+
+    function toggleSidebar() {
+        const next = !sidebarOpen;
+        localStorage.setItem(sidebarOpenKey, String(next));
+        setSidebarOpen(next);
+    }
+
+    const cursorTextRef = React.useRef();
+    const exportImageRef = React.useRef();
     const focusPolyRef = React.useRef();
     const resetViewRef = React.useRef();
     const pendingSelectPolyRef = React.useRef(null);
 
-    const headers = { "Content-Type": "application/json" }
+    const headers = { "Content-Type": "application/json" };
     if (bearer) {
         headers["Authorization"] = `Bearer ${bearer}`;
     }
 
     function cancelDrawing() {
         setDrawKind("");
+        setDrawTargetPolyId("");
         setDrawPoints([]);
         setDrawLabel("");
         setDrawError("");
@@ -49,7 +64,10 @@ const App = () => {
             setSelected([]);
             setLastSelected(null);
         }
-    }, [activePolyId]);
+        if (drawTargetPolyId && drawTargetPolyId !== activePolyId) {
+            cancelDrawing();
+        }
+    }, [activePolyId, drawTargetPolyId]);
 
     React.useEffect(() => {
         if (selected.length === 0) {
@@ -199,18 +217,10 @@ const App = () => {
             if (!res.ok) {
                 throw new Error(res.statusText, res.body);
             }
-
             return res.json();
         }).then(json => {
             const nonEmpty = (json || []).filter(poly => poly.points && poly.points.length > 0);
             setPolys(nonEmpty);
-
-            if (nonEmpty.length > 0) {
-                let newest = nonEmpty.reduce((a, b) => { return Number(a.id) > Number(b.id) ? a : b });
-                setActivePolyId(newest.id);
-            } else {
-                setActivePolyId("");
-            }
 
             setTimeout(function () {
                 setIsLoading(false);
@@ -218,18 +228,22 @@ const App = () => {
         });
     }, []);
 
-    function append(point) {
-        return authenticatedFetch(`/points/${activePolyId}`, { body: JSON.stringify([point]), method: "PUT", headers: headers })
+    function append(pointOrPoints, targetPolyId) {
+        const polyId = targetPolyId || activePolyId;
+        const pts = Array.isArray(pointOrPoints) ? pointOrPoints : [pointOrPoints];
+        return authenticatedFetch(`/points/${polyId}`, { body: JSON.stringify(pts), method: "PUT", headers: headers })
             .then(res => {
+                if (res.status === 401 || res.status === 403) {
+                    throw new Error("Not allowed to add points to this feature.");
+                }
                 if (!res.ok) {
-                    throw new Error(res.statusText, res.body);
+                    throw new Error(res.statusText || "Failed to add points");
                 }
 
-                setPolys(prev => {
-                    let active = prev.find(poly => poly.id === activePolyId)
-                    active.points.push(point);
-                    return [...prev];
-                });
+                setPolys(prev => (prev || []).map(poly => {
+                    if (poly.id !== polyId) return poly;
+                    return Object.assign({}, poly, { points: poly.points.concat(pts) });
+                }));
             });
     }
 
@@ -239,26 +253,26 @@ const App = () => {
             points: Array.isArray(point) ? point : [point],
         };
 
-        return authenticatedFetch("/poly", { body: JSON.stringify(update), method: "POST", headers: headers }
-        ).then(res => {
-            if (!res.ok) {
-                throw new Error(res.statusText, res.body);
-            }
-
-            return res.json();
-        }).then(json => {
-            update.id = json.id;
-            update.userId = userId;
-            setPolys(prev => [...(prev || []), update]);
-            setActivePolyId(json.id);
-        });
+        return authenticatedFetch("/poly", { body: JSON.stringify(update), method: "POST", headers: headers })
+            .then(res => {
+                if (!res.ok) {
+                    throw new Error(res.statusText || "Failed to create feature");
+                }
+                return res.json();
+            }).then(json => {
+                update.id = json.id;
+                update.userId = userId;
+                update.created = json.created || new Date().toISOString();
+                setPolys(prev => [...(prev || []), update]);
+                setActivePolyId(json.id);
+            });
     }
 
     function update(polyId, index, point) {
         return authenticatedFetch(`/point/${polyId}/${index}`, { body: JSON.stringify(point), method: "PUT", headers: headers })
             .then(res => {
                 if (res.status === 403) {
-                    throw new Error("Not allowed to edit this item");
+                    throw new Error("Not allowed to edit this item.");
                 }
                 if (!res.ok) {
                     throw new Error(res.statusText || "Failed to update point");
@@ -272,7 +286,7 @@ const App = () => {
                     points[index] = saved;
                     return Object.assign({}, poly, { points: points });
                 }));
-                setActivePoint(saved);
+                setActivePoint(Object.assign({}, saved, { polyId: polyId, index: index }));
                 return saved;
             });
     }
@@ -284,7 +298,7 @@ const App = () => {
             headers: headers,
         }).then(res => {
             if (res.status === 403) {
-                throw new Error("Not allowed to edit this item");
+                throw new Error("Not allowed to edit this item.");
             }
             if (!res.ok) {
                 throw new Error(res.statusText || "Failed to update biome");
@@ -333,7 +347,7 @@ const App = () => {
     let userCache = {};
     function getUser(id) {
         if (users === undefined) {
-            return
+            return;
         }
         if (id in userCache) {
             return userCache[id];
@@ -414,18 +428,57 @@ const App = () => {
         setEditing({ polyId: polyId, index: index, point: point });
     }
 
-    function startDrawing(kind, biome, label) {
+    function startDrawing(kind, biome, label, targetPolyId) {
+        const nextKind = kind || "outline";
         setEditing(null);
         setSelected([]);
         setDrawError("");
         setDrawPoints([]);
-        setDrawBiome(biome || "");
-        setDrawLabel(kind === "marker" ? (label || "") : "");
+        setDrawBiome(nextKind === "outline" ? (biome || "") : "");
+        setDrawLabel(label || "");
+        setDrawTargetPolyId(targetPolyId || "");
         setDrawSaving(false);
-        setDrawKind(kind || "outline");
+        setDrawKind(nextKind);
+    }
+
+    function sendPing(x, y, zoomTo) {
+        if (drawSaving) return Promise.resolve(false);
+        const point = {
+            x: String(clampCoord(Number(x))),
+            y: String(clampCoord(Number(y))),
+        };
+        setDrawSaving(true);
+        setDrawError("");
+        return authenticatedFetch("/ping", {
+            method: "PUT",
+            headers: headers,
+            body: JSON.stringify([point]),
+        }).then(res => {
+            if (!res.ok) {
+                throw new Error(res.statusText || "Could not send ping.");
+            }
+            setDrawPoints([point]);
+            if (zoomTo) {
+                setActivePoint(point);
+            }
+            setPingPoints(previous => [
+                ...previous.slice(-4),
+                point,
+            ]);
+            return true;
+        }).catch(err => {
+            setDrawError((err && err.message) || "Could not send ping.");
+            return false;
+        }).finally(() => {
+            setDrawSaving(false);
+        });
     }
 
     function addDrawPoint(x, y) {
+        if (drawKind === "ping") {
+            sendPing(x, y, false);
+            return;
+        }
         const sx = String(x);
         const sy = String(y);
         const ptBiome = drawKind === "outline" ? drawBiome : "";
@@ -434,11 +487,17 @@ const App = () => {
             setDrawPoints([{ x: sx, y: sy, biome: "" }]);
             return;
         }
+        const ptLabel = drawLabel.trim();
         setDrawPoints(prev => {
             const last = prev[prev.length - 1];
             if (last && last.x === sx && last.y === sy) return prev;
-            return [...prev, { x: sx, y: sy, biome: ptBiome }];
+            const nextPt = { x: sx, y: sy, biome: ptBiome };
+            if (ptLabel) nextPt.label = ptLabel;
+            return [...prev, nextPt];
         });
+        if (ptLabel) {
+            setDrawLabel("");
+        }
     }
 
     function undoDrawPoint() {
@@ -447,9 +506,9 @@ const App = () => {
     }
 
     const canFinishDraw = !drawSaving && (
-        (drawKind === "outline" && drawPoints.length >= 3) ||
-        (drawKind === "track" && drawPoints.length >= 2) ||
-        (drawKind === "marker" && drawPoints.length >= 1 && drawLabel.trim().length > 0)
+        (drawTargetPolyId && drawPoints.length >= 1) ||
+        (!drawTargetPolyId && drawKind === "marker" && drawPoints.length >= 1 && drawLabel.trim().length > 0) ||
+        (!drawTargetPolyId && (drawKind === "outline" || drawKind === "track") && drawPoints.length >= 1)
     );
 
     function finishDrawing() {
@@ -457,21 +516,50 @@ const App = () => {
         setDrawSaving(true);
         setDrawError("");
 
+        const kind = drawKind;
+        const targetId = drawTargetPolyId;
+        const isOutline = kind === "outline";
+
+        if (targetId) {
+            const pts = drawPoints.map(pt => {
+                const nextPt = {
+                    x: pt.x,
+                    y: pt.y,
+                    biome: isOutline ? (pt.biome !== undefined ? pt.biome : drawBiome) : "",
+                };
+                if (pt.label) nextPt.label = pt.label;
+                return nextPt;
+            });
+            append(pts, targetId)
+                .then(() => {
+                    cancelDrawing();
+                })
+                .catch(err => {
+                    setDrawSaving(false);
+                    setDrawError(err.message || ("Could not extend " + kind + "."));
+                });
+            return;
+        }
+
         let pts;
-        if (drawKind === "marker") {
+        if (kind === "marker") {
             pts = [{
                 x: drawPoints[0].x,
                 y: drawPoints[0].y,
                 label: drawLabel.trim(),
-                biome: drawBiome,
+                biome: "",
             }];
         } else {
-            pts = drawPoints.map(pt => ({
-                x: pt.x,
-                y: pt.y,
-                biome: drawKind === "outline" ? (pt.biome !== undefined ? pt.biome : drawBiome) : drawBiome,
-            }));
-            if (drawKind === "outline") {
+            pts = drawPoints.map(pt => {
+                const nextPt = {
+                    x: pt.x,
+                    y: pt.y,
+                    biome: isOutline ? (pt.biome !== undefined ? pt.biome : drawBiome) : "",
+                };
+                if (pt.label) nextPt.label = pt.label;
+                return nextPt;
+            });
+            if (isOutline && pts.length >= 3) {
                 const first = pts[0];
                 const last = pts[pts.length - 1];
                 if (first.x !== last.x || first.y !== last.y) {
@@ -480,14 +568,13 @@ const App = () => {
             }
         }
 
-        const kind = drawKind;
         create(pts, kind)
             .then(() => {
                 cancelDrawing();
             })
             .catch(err => {
                 setDrawSaving(false);
-                setDrawError(err.message || ("Failed to save " + kind));
+                setDrawError(err.message || ("Could not save " + kind + "."));
             });
     }
 
@@ -503,12 +590,10 @@ const App = () => {
 
             const tag = e.target && e.target.tagName;
             if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") {
-                if (e.key === "Enter" && tag === "INPUT" && canFinishDraw) {
-                    e.preventDefault();
-                    finishDrawing();
-                }
                 return;
             }
+
+            if (drawKind === "ping") return;
 
             if (e.key === "Backspace" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z")) {
                 e.preventDefault();
@@ -521,7 +606,9 @@ const App = () => {
 
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [drawKind, drawPoints, drawBiome, drawLabel, drawSaving]);
+    }, [drawKind, drawTargetPolyId, drawPoints, drawBiome, drawLabel, drawSaving]);
+
+    const activePoly = polys ? polys.find(poly => poly.id === activePolyId) : null;
 
     function clearSelection() {
         if (selected.length > 0) setSelected([]);
@@ -562,21 +649,29 @@ const App = () => {
         onFocusPoly: (poly) => {
             if (focusPolyRef.current) focusPolyRef.current(poly);
         },
-    }
+    };
 
     const sidebarProps = {
-        create,
-        append,
-        update,
-        updateBiome,
+        sidebarOpen,
+        toggleSidebar,
+        polys,
+        setActivePolyId,
+        setActivePoint,
+    };
+
+    const dockProps = {
+        signedIn,
         polys,
         activePolyId,
-        setActivePoint,
+        activePoly,
         editing,
         setEditing,
         selected,
         setSelected,
+        update,
+        updateBiome,
         drawKind,
+        drawTargetPolyId,
         drawPoints,
         drawBiome,
         setDrawBiome,
@@ -586,24 +681,19 @@ const App = () => {
         drawSaving,
         canFinishDraw,
         startDrawing,
+        onAddDrawPoint: addDrawPoint,
+        onSendPing: (x, y) => sendPing(x, y, true),
         undoDrawPoint,
         finishDrawing,
         cancelDrawing,
-    }
-
-    const pingProps = {
-        setActivePoint,
-        setPingPoints,
-        headers,
-        authenticatedFetch,
-    }
+    };
 
     return (
-        <div>
+        <div id="shell" className={signedIn && sidebarOpen ? "has-sidebar-open" : ""}>
             <Cartograph
                 polys={polys}
-                activePoint={activePoint}
                 activePolyId={activePolyId}
+                activePoint={activePoint}
                 selected={selected}
                 pingPoints={pingPoints}
                 otherPingPoints={otherPingPoints}
@@ -615,34 +705,75 @@ const App = () => {
                     clearSelection();
                 }}
                 drawKind={drawKind}
+                drawTargetPolyId={drawTargetPolyId}
                 drawPoints={drawPoints}
                 drawBiome={drawBiome}
                 drawLabel={drawLabel}
                 onAddDrawPoint={addDrawPoint}
                 onUndoDrawPoint={undoDrawPoint}
                 onFinishDraw={finishDrawing}
+                cursorTextRef={cursorTextRef}
+                exportImageRef={exportImageRef}
                 focusPolyRef={focusPolyRef}
                 resetViewRef={resetViewRef}
             />
-            {signedIn && <img id="logout" src="images/xmark.svg" onClick={logout} />}
-            <Compass onReset={() => {
-                if (resetViewRef.current) resetViewRef.current();
-            }} />
-            {signedIn && <Ping {...pingProps} />}
-            {signedIn && <Sidebar {...sidebarProps}>
-                <PolyList polys={polys} {...polyListProps} />
-            </Sidebar>}
-            {!signedIn &&
+
+            <div id="topbar" role="toolbar" aria-label="Chart actions">
+                <button
+                    type="button"
+                    className="topbar-btn"
+                    onClick={() => { if (exportImageRef.current) exportImageRef.current(); }}
+                    title="Export map as PNG"
+                >
+                    <svg className="topbar-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M8 2.5 L8 10 M5 7.5 L8 10.5 L11 7.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                        <path d="M3 12.5 L13 12.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                    </svg>
+                    <span>Export PNG</span>
+                </button>
+                {signedIn && (
+                    <button type="button" className="topbar-btn topbar-signout" onClick={logout}>
+                        Sign out
+                    </button>
+                )}
+            </div>
+
+            {signedIn && (
+                <Sidebar {...sidebarProps}>
+                    <PolyList polys={polys} {...polyListProps} />
+                </Sidebar>
+            )}
+
+            <DrawDock {...dockProps} />
+
+            <div id="corner-nav">
+                <Compass onReset={() => { if (resetViewRef.current) resetViewRef.current(); }} />
+                <div id="cursor-coords" className="tabular" title="Cursor coordinates (X, Z)" aria-label="Cursor coordinates">
+                    <span ref={cursorTextRef}>X, Z</span>
+                </div>
+            </div>
+
+            {!signedIn && (
                 <div id="login">
+                    <div className="login-header">
+                        <div className="brand-wordmark">Kort</div>
+                        <p className="login-subtitle">Valheim nomap cartography</p>
+                    </div>
+                    {session && session.discord && (
+                        <a className="discord-btn" href="/auth/discord/login">Sign in with Discord</a>
+                    )}
                     <form id="loginform" onSubmit={handleLoginSubmit}>
-                        <label htmlFor="token">Token</label>
-                        <input id="token" name="token" type="text" autoComplete="off" />
-                        <input type="submit" value="Login" />
+                        <label htmlFor="token" className="field-label">Access token</label>
+                        <div className="login-row">
+                            <input id="token" name="token" type="text" placeholder="Paste token" autoComplete="off" />
+                            <button type="submit" className="btn-primary">Sign in</button>
+                        </div>
                     </form>
-                    {session && session.discord && <a href="/auth/discord/login">Sign in with Discord</a>}
-                </div>}
+                </div>
+            )}
+
             {authError && <p id="auth-error" role="alert">{authError}</p>}
             {isLoading && <div id="loading"><span className="loader"></span></div>}
         </div>
-    )
-}
+    );
+};

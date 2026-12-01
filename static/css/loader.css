@@ -1,14 +1,16 @@
 #loading {
     margin: 0;
-    position: absolute;
+    position: fixed;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
+    z-index: 40;
+    pointer-events: none;
 }
 
 .loader {
-    width: 200px;
-    height: 200px;
+    width: 140px;
+    height: 140px;
     display: inline-block;
     position: relative;
 }
@@ -17,10 +19,10 @@
 .loader::before {
     content: '';
     box-sizing: border-box;
-    width: 200px;
-    height: 200px;
+    width: 140px;
+    height: 140px;
     border-radius: 50%;
-    border: 2px solid darkslategray;
+    border: 2px solid #1C7C7D;
     position: absolute;
     left: 0;
     top: 0;

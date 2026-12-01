@@ -20,8 +20,12 @@ export default [
         },
     },
     {
-        files: ["static/js/{app,canvas}.jsx"],
-        languageOptions: { globals: { clampCoord: "readonly" } },
+        files: ["static/js/{app,canvas,dock}.jsx"],
+        languageOptions: {
+            globals: {
+                clampCoord: "readonly",
+            },
+        },
     },
     {
         files: ["static/js/canvas.jsx"],
@@ -36,12 +40,53 @@ export default [
         },
     },
     {
-        files: ["static/js/{canvas,list}.jsx"],
-        languageOptions: { globals: { biomeColor: "readonly" } },
+        files: ["static/js/{canvas,controls,list}.jsx"],
+        languageOptions: {
+            globals: {
+                biomeColor: "readonly",
+            },
+        },
     },
     {
-        files: ["static/js/sidebar.jsx"],
-        languageOptions: { globals: { biomeOptions: "readonly" } },
+        files: ["static/js/controls.jsx"],
+        languageOptions: {
+            globals: {
+                biomeOptions: "readonly",
+            },
+        },
+    },
+    {
+        files: ["static/js/{controls,list}.jsx"],
+        languageOptions: {
+            globals: {
+                biomeLabel: "readonly",
+            },
+        },
+    },
+    {
+        files: ["static/js/list.jsx"],
+        languageOptions: {
+            globals: {
+                BiomeIcon: "readonly",
+            },
+        },
+    },
+    {
+        files: ["static/js/{list,dock}.jsx"],
+        languageOptions: {
+            globals: {
+                KindIcon: "readonly",
+                polySummary: "readonly",
+            },
+        },
+    },
+    {
+        files: ["static/js/dock.jsx"],
+        languageOptions: {
+            globals: {
+                BiomePalette: "readonly",
+            },
+        },
     },
     {
         files: ["static/js/app.jsx"],
@@ -50,7 +95,7 @@ export default [
                 Cartograph: "readonly",
                 PolyList: "readonly",
                 Sidebar: "readonly",
-                Ping: "readonly",
+                DrawDock: "readonly",
                 Compass: "readonly",
             },
         },

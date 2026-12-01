@@ -1,18 +1,21 @@
+.thinscroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(86, 104, 117, 0.45) transparent;
+}
+
 .thinscroll::-webkit-scrollbar {
-    width: 2px;
+    width: 5px;
 }
 
-/* Track */
-::-webkit-scrollbar-track {
-    background: #f1f1f1;
+.thinscroll::-webkit-scrollbar-track {
+    background: transparent;
 }
 
-/* Handle */
-::-webkit-scrollbar-thumb {
-    background: #888;
+.thinscroll::-webkit-scrollbar-thumb {
+    background: rgba(86, 104, 117, 0.35);
+    border-radius: 3px;
 }
 
-/* Handle on hover */
-::-webkit-scrollbar-thumb:hover {
-    background: #555;
+.thinscroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(27, 42, 52, 0.55);
 }

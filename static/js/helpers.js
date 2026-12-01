@@ -52,7 +52,7 @@ function areaFillColor(points) {
     const first = points[0].biome || "";
     if (!first || !biomeFillColors[first]) return defaultAreaFill;
     return points.every((pt) => (pt.biome || "") === first) ? biomeFillColors[first] : defaultAreaFill;
-};
+}
 
 function distance(p1, p2) {
     const xD = Math.abs(p1.x - p2.x);
@@ -62,4 +62,15 @@ function distance(p1, p2) {
 
 function clampCoord(value) {
     return Math.max(-10000, Math.min(10000, Math.round(value)));
+}
+
+function polySummary(poly) {
+    if (!poly || !poly.points) return "";
+    for (let i = 0; i < poly.points.length; i++) {
+        const label = poly.points[i].label;
+        if (label && label.trim().length > 0) {
+            return label.trim();
+        }
+    }
+    return "";
 }

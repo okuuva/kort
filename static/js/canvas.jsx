@@ -1229,17 +1229,6 @@ const Cartograph = ({
         };
     }, [canvas, resetViewRef]);
 
-    function handleSaveImageClick() {
-        if (!canvas) return;
-        const link = document.createElement("a");
-        link.href = canvas.toDataURL({
-            multiplier: 4,
-        });
-        link.download = "world.png";
-        link.click();
-        link.remove();
-    }
-
     return (
         <div id="map-wrap">
             <canvas
@@ -1253,8 +1242,6 @@ const Cartograph = ({
                 onMouseLeave={handleMouseLeave}
                 onWheel={zoomWheel}
             />
-            {!exportImageRef && <img id="image" src="images/image.svg" onClick={handleSaveImageClick} />}
-            {!exportImageRef && <div id="debug">count: {canvas && canvas.size()}</div>}
         </div>
     );
 };
