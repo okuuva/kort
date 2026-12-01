@@ -48,17 +48,10 @@ export default [
         },
     },
     {
-        files: ["static/js/controls.jsx"],
-        languageOptions: {
-            globals: {
-                biomeOptions: "readonly",
-            },
-        },
-    },
-    {
         files: ["static/js/{controls,list}.jsx"],
         languageOptions: {
             globals: {
+                biomeOptions: "readonly",
                 biomeLabel: "readonly",
             },
         },

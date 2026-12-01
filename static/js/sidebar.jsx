@@ -6,25 +6,41 @@ const Sidebar = ({
     setActivePolyId,
     setActivePoint,
 }) => {
+    const [searchQuery, setSearchQuery] = React.useState("");
+    const [searchIdx, setSearchIdx] = React.useState(0);
+
+    function getSearchMatches(query) {
+        const q = query.trim().toLowerCase();
+        if (!q || !polys) return [];
+        const matches = [];
+        polys.forEach(poly => {
+            if (!poly.points) return;
+            poly.points.forEach((point, idx) => {
+                if (point.label && point.label.toLowerCase().includes(q)) {
+                    matches.push(Object.assign({}, point, { polyId: poly.id, index: idx }));
+                }
+            });
+        });
+        return matches;
+    }
+
+    const searchMatches = searchQuery.trim().length > 0 ? getSearchMatches(searchQuery) : [];
+
+    function handleSearchChange(e) {
+        setSearchQuery(e.target.value);
+        setSearchIdx(0);
+    }
+
     function handleSearchSubmit(e) {
         e.preventDefault();
-        const form = e.target;
-        const q = (form.searchbox.value || "").trim().toLowerCase();
-        if (!q || !polys) return;
-        for (let p = 0; p < polys.length; p++) {
-            const poly = polys[p];
-            if (!poly.points) continue;
-            for (let idx = 0; idx < poly.points.length; idx++) {
-                const point = poly.points[idx];
-                if (point.label && point.label.toLowerCase().includes(q)) {
-                    if (setActivePolyId) {
-                        setActivePolyId(poly.id);
-                    }
-                    setActivePoint(Object.assign({}, point, { polyId: poly.id, index: idx }));
-                    return;
-                }
-            }
+        if (searchMatches.length === 0) return;
+        const idx = searchIdx % searchMatches.length;
+        const match = searchMatches[idx];
+        if (setActivePolyId && match.polyId) {
+            setActivePolyId(match.polyId);
         }
+        setActivePoint(match);
+        setSearchIdx((idx + 1) % searchMatches.length);
     }
 
     return (
@@ -54,7 +70,26 @@ const Sidebar = ({
                             placeholder="Search markers..."
                             aria-label="Search markers"
                             autoComplete="off"
+                            value={searchQuery}
+                            onChange={handleSearchChange}
                         />
+                        {searchQuery.trim().length > 0 && (
+                            <div className="search-meta">
+                                <span className="tabular">
+                                    {searchMatches.length === 0
+                                        ? "No match"
+                                        : `${searchMatches.length} ${searchMatches.length === 1 ? "match" : "matches"}`}
+                                </span>
+                                <button
+                                    type="button"
+                                    className="search-clear"
+                                    onClick={() => { setSearchQuery(""); setSearchIdx(0); }}
+                                    aria-label="Clear search"
+                                >
+                                    Clear
+                                </button>
+                            </div>
+                        )}
                     </form>
                 </div>
 
