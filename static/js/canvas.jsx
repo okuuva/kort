@@ -1,17 +1,26 @@
 const Cartograph = ({
     polys,
+    activePolyId,
     activePoint,
+    selected,
     pingPoints,
     otherPingPoints,
     getUser,
     onSelectPoint,
     onEditPoint,
+    onClearSelection,
     drawKind,
+    drawTargetPolyId,
     drawPoints,
     drawBiome,
     drawLabel,
     onAddDrawPoint,
+    onUndoDrawPoint,
     onFinishDraw,
+    cursorTextRef,
+    exportImageRef,
+    focusPolyRef,
+    resetViewRef,
 }) => {
     const [canvas, setCanvas] = React.useState();
     const [dimensions, setDimensions] = React.useState({
@@ -25,20 +34,53 @@ const Cartograph = ({
     const cRef = React.useRef();
     const labelEntriesRef = React.useRef([]);
     const activePointRef = React.useRef();
-    const activePointObjectRef = React.useRef();
+    const activePointObjectsRef = React.useRef([]);
+    const activePolyObjectsRef = React.useRef([]);
     const drawObjectsRef = React.useRef([]);
     const rubberLineRef = React.useRef();
     const skipNextZoomRef = React.useRef(false);
     const dragRef = React.useRef({ down: false, startX: 0, startY: 0, lastX: 0, lastY: 0, moved: false });
 
     const noFill = "";
+    const accentColor = "#1C7C7D";
+
+    function buildSelectedVertex(x, y, visible, haloRadius) {
+        const isVisible = visible === undefined ? true : visible;
+        return [
+            new fabric.Circle({
+                radius: haloRadius || 8,
+                fill: "rgba(28, 124, 125, 0.20)",
+                stroke: noFill,
+                visible: isVisible,
+                originX: "center",
+                originY: "center",
+                left: x,
+                top: y,
+            }),
+            new fabric.Circle({
+                radius: 4.3,
+                fill: accentColor,
+                stroke: "#FFFFFF",
+                strokeWidth: 1.8,
+                visible: isVisible,
+                originX: "center",
+                originY: "center",
+                left: x,
+                top: y,
+            }),
+        ];
+    }
+
+    function setActivePointVisible(visible) {
+        activePointObjectsRef.current.forEach((obj) => obj.set("visible", visible));
+    }
 
     function resized() {
         setDimensions({
             height: window.innerHeight,
             width: window.innerWidth
         });
-    };
+    }
 
     React.useEffect(() => {
         window.addEventListener("resize", resized);
@@ -49,17 +91,18 @@ const Cartograph = ({
         if (dimensions === undefined) return;
 
         const scale = 0.25;
-        var canvas = new fabric.StaticCanvas(cRef.current, {
+        var nextCanvas = new fabric.StaticCanvas(cRef.current, {
             height: dimensions.height,
             width: dimensions.width,
             viewportTransform: [scale, 0, 0, scale, (dimensions.width / 2), (dimensions.height / 2)],
             renderOnAddRemove: false,
         });
-        activePointObjectRef.current = undefined;
+        activePointObjectsRef.current = [];
+        activePolyObjectsRef.current = [];
         drawObjectsRef.current = [];
         rubberLineRef.current = undefined;
         labelEntriesRef.current = [];
-        setCanvas(canvas);
+        setCanvas(nextCanvas);
 
         const circleRadius = 10000;
         let world = new fabric.Circle({
@@ -87,29 +130,34 @@ const Cartograph = ({
                 { offset: 1, color: "#E5F3FF" },
             ],
         }));
-        canvas.add(world);
+        nextCanvas.add(world);
 
         // Add a grid, inscribed in the border circle.
         for (var axis = -circleRadius; axis <= circleRadius; axis += circleRadius / 10) {
             let lineParams = {
-                stroke: (axis === 0) ? '#aaaaaa' : 'lightgray',
+                stroke: (axis === 0) ? "#aaaaaa" : "lightgray",
                 strokeWidth: (axis === 0) ? 1.3 : 1,
                 clipPath: world
-            }
+            };
             const x = new fabric.Line([-circleRadius, axis, circleRadius, axis], lineParams);
             const y = new fabric.Line([axis, -circleRadius, axis, circleRadius], lineParams);
-            canvas.add(x, y);
+            nextCanvas.add(x, y);
         }
 
-        // Force a full single render
-        canvas.requestRenderAll();
+        nextCanvas.requestRenderAll();
     }, [dimensions, cRef]);
 
     function bringOverlayToFront(c) {
         if (!c) return;
-        if (activePointObjectRef.current) {
-            c.bringToFront(activePointObjectRef.current);
+        activePolyObjectsRef.current.forEach((obj) => c.bringToFront(obj));
+        if (activePolyId) {
+            labelEntriesRef.current.forEach((entry) => {
+                if (entry.polyId === activePolyId) {
+                    c.bringToFront(entry.group);
+                }
+            });
         }
+        activePointObjectsRef.current.forEach((obj) => c.bringToFront(obj));
         drawObjectsRef.current.forEach((obj) => c.bringToFront(obj));
         if (rubberLineRef.current) {
             c.bringToFront(rubberLineRef.current);
@@ -132,7 +180,7 @@ const Cartograph = ({
                 }
             }
 
-            const stroke = isMatch ? "lightseagreen" : "white";
+            const stroke = isMatch ? accentColor : "white";
             if (entry.bg.stroke !== stroke || entry.pc.visible === isMatch) {
                 entry.bg.set("stroke", stroke);
                 entry.pc.set("visible", !isMatch);
@@ -152,12 +200,50 @@ const Cartograph = ({
         bringOverlayToFront(c);
     }
 
+    function isClosedOutline(pts) {
+        return pts.length >= 3 && distance(pts[0], pts[pts.length - 1]) < 100;
+    }
+
+    function buildOutlineSegments(poly) {
+        const segs = [];
+        let lastBiome = undefined;
+        let currentOutline = [];
+        poly.points.forEach((pt) => {
+            if ((pt.biome !== lastBiome) && currentOutline.length > 0) {
+                segs.push(new fabric.Polyline(currentOutline, {
+                    stroke: biomeColor(lastBiome),
+                    strokeWidth: 4,
+                    strokeLineJoin: "round",
+                    strokeLineCap: "round",
+                    fill: noFill,
+                }));
+                currentOutline = [currentOutline[currentOutline.length - 1]];
+                lastBiome = pt.biome;
+            }
+            currentOutline.push({ x: Number(pt.x), y: -Number(pt.y) });
+        });
+        if (currentOutline.length > 0) {
+            const lastPt = currentOutline[currentOutline.length - 1];
+            const firstPt = { x: Number(poly.points[0].x), y: -Number(poly.points[0].y) };
+
+            if (poly.points.length >= 3 && distance(firstPt, lastPt) < 100) {
+                currentOutline.push(firstPt);
+            }
+
+            segs.push(new fabric.Polyline(currentOutline, {
+                stroke: biomeColor(lastBiome),
+                strokeWidth: 4,
+                strokeLineJoin: "round",
+                strokeLineCap: "round",
+                fill: noFill,
+            }));
+        }
+        return segs;
+    }
+
     React.useEffect(() => {
         if (canvas === undefined || polys === undefined) return;
 
-        // Remove all existing objects
-        // This fixes double (or worse...) drawing
-        // objects as things change.
         if (polyObjects !== undefined) {
             canvas.remove(...polyObjects);
         }
@@ -169,7 +255,6 @@ const Cartograph = ({
             return;
         }
 
-        // Settings
         const opts = {
             label: {
                 radius: 1.7,
@@ -179,7 +264,6 @@ const Cartograph = ({
             }
         };
 
-        // Create label objects
         const labelEntries = [];
         polys.forEach((poly) => {
             poly.points.forEach((p, idx) => {
@@ -195,14 +279,14 @@ const Cartograph = ({
                 var l = new fabric.Text(p.label, {
                     top: opts.label.topOffset,
                     left: 3 + opts.label.leftOffset,
-                    fill: "black",
+                    fill: "#1B2A34",
                     fontFamily: "valheim",
                     fontSize: 20,
                 });
                 var lp = new fabric.Text(`(${x}, ${-y})`, {
                     top: 20 + opts.label.topOffset,
                     left: 3 + opts.label.leftOffset,
-                    fill: 'darkslategray',
+                    fill: "#566875",
                     fontFamily: "ptserif",
                     fontSize: 11,
                 });
@@ -234,71 +318,48 @@ const Cartograph = ({
             });
         });
 
-        // Create area polygons and outline segments around the area polygon.
         let areas = [];
         let outlines = [];
         polys.filter((poly) => poly.points.length > 1 && poly.kind === "outline").forEach((poly) => {
-            let lastBiome = undefined;
-            let currentOutline = [];
-            poly.points.forEach((pt) => {
-                if ((pt.biome !== lastBiome) && currentOutline.length > 0) {
-                    outlines.push(new fabric.Polyline(currentOutline, {
-                        stroke: biomeColor(lastBiome),
-                        strokeWidth: 4,
-                        strokeLineJoin: "round",
-                        fill: noFill,
-                    }));
-                    currentOutline = [currentOutline[currentOutline.length - 1]];
-                    lastBiome = pt.biome;
-                }
-                currentOutline.push({ x: Number(pt.x), y: -Number(pt.y) });
+            let pts = poly.points.map((pt) => {
+                return { x: Number(pt.x), y: -Number(pt.y) };
             });
-            if (currentOutline.length > 0) {
-                // If the last point and first point are close enough, link them up.
-                const lastPt = currentOutline[currentOutline.length - 1];
-                const firstPt = { x: Number(poly.points[0].x), y: -Number(poly.points[0].y) }
 
-                // Distance of 100 threshold somewhat arbitrary.
-                if (distance(firstPt, lastPt) < 100) {
-                    currentOutline.push(firstPt);
-                }
-
-                outlines.push(new fabric.Polyline(currentOutline, {
-                    stroke: biomeColor(lastBiome),
-                    strokeWidth: 4,
+            if (isClosedOutline(pts)) {
+                areas.push(new fabric.Polygon(pts, {
+                    fill: areaFillColor(poly.points),
+                    stroke: "#A9A9A9",
+                    strokeWidth: 5.3,
                     strokeLineJoin: "round",
+                }));
+            } else {
+                outlines.push(new fabric.Polyline(pts, {
                     fill: noFill,
+                    stroke: "#A9A9A9",
+                    strokeWidth: 5.3,
+                    strokeLineJoin: "round",
+                    strokeLineCap: "round",
                 }));
             }
 
-            let pts = poly.points.map((pt) => {
-                return { x: Number(pt.x), y: -Number(pt.y) }
-            });
-            areas.push(new fabric.Polygon(pts, {
-                fill: areaFillColor(poly.points),
-                stroke: "#A9A9A9",
-                strokeWidth: 5.3, // underlaps outline stroke
-                strokeLineJoin: "round",
-            }));
+            outlines.push(...buildOutlineSegments(poly));
         });
 
-        // Create track polylines.
         const tracks = polys.filter((poly) => poly.points.length > 1 && poly.kind === "track").map((poly) => {
             let pts = poly.points.map((pt) => {
-                return { x: Number(pt.x), y: -Number(pt.y) }
+                return { x: Number(pt.x), y: -Number(pt.y) };
             });
 
             return new fabric.Polyline(pts, {
                 stroke: "slategray",
-                strokeWidth: 1,
+                strokeWidth: 1.5,
                 strokeLineJoin: "round",
                 fill: noFill,
                 strokeDashArray: [6, 3],
             });
         });
 
-        // Add a warning circle, for the night spawn danger range
-        const nightSpawnRadius = 2800
+        const nightSpawnRadius = 2800;
         const warning = new fabric.Circle({
             radius: nightSpawnRadius,
             stroke: "#FFC0CB",
@@ -310,49 +371,177 @@ const Cartograph = ({
             absolutePositioned: true,
         });
 
-        // Place smaller objects atop larger objects
         areas.sort((x, y) => (x.width * x.height < y.width * y.height) ? 1 : -1);
 
-        // Flatten object arrays and add to canvas in batch
         const flatlabels = labelEntries.map((entry) => entry.group);
         canvas.add(...areas, ...outlines, ...tracks, ...flatlabels, warning);
         labelEntriesRef.current = labelEntries;
 
         applyActiveLabel(canvas, activePointRef.current);
 
-        // Insert into the polyObjects state.
-        // This tracks objects so we can remove them before beginning
-        // the next drawing loop (when `polys` changes).
         setPolyObjects([...areas, ...outlines, ...tracks, ...flatlabels, warning]);
+        bringOverlayToFront(canvas);
 
-        // Rerender
         canvas.requestRenderAll();
     }, [canvas, polys]);
 
+    // Highlight the currently selected poly and mark its tail vertex where appends attach.
     React.useEffect(() => {
-        activePointRef.current = activePoint;
-        if (canvas === undefined || activePoint === undefined) return;
+        if (canvas === undefined) return;
 
-        // Remove all existing objects
-        // This fixes double (or worse...) drawing
-        // objects as things change.
-        if (activePointObjectRef.current !== undefined) {
-            canvas.remove(activePointObjectRef.current);
+        if (activePolyObjectsRef.current.length > 0) {
+            canvas.remove(...activePolyObjectsRef.current);
+            activePolyObjectsRef.current = [];
         }
 
-        const activeRadius = 3;
+        const isNewDraw = Boolean(drawKind && drawKind !== "ping" && !drawTargetPolyId);
+        if (!activePolyId || !polys || isNewDraw) {
+            setActivePointVisible(true);
+            canvas.requestRenderAll();
+            return;
+        }
+
+        const activePoly = polys.find((poly) => poly.id === activePolyId);
+        if (!activePoly || !activePoly.points || activePoly.points.length === 0) {
+            setActivePointVisible(true);
+            canvas.requestRenderAll();
+            return;
+        }
+
+        const pts = activePoly.points.map((pt) => ({ x: Number(pt.x), y: -Number(pt.y) }));
+        const selectedSet = (activePoly.kind === "outline" && Array.isArray(selected))
+            ? new Set(selected.filter((idx) => idx >= 0 && idx < pts.length))
+            : new Set();
+        const hasSelection = selectedSet.size > 0;
+        setActivePointVisible(!hasSelection);
+        const overlay = [];
+
+        if (pts.length >= 2 && (activePoly.kind === "outline" || activePoly.kind === "track")) {
+            const haloPts = (activePoly.kind === "outline" && pts.length >= 3 && distance(pts[0], pts[pts.length - 1]) < 100)
+                ? pts.concat([pts[0]])
+                : pts;
+            overlay.push(new fabric.Polyline(haloPts, {
+                stroke: hasSelection ? "rgba(28, 124, 125, 0.10)" : "rgba(28, 124, 125, 0.24)",
+                strokeWidth: activePoly.kind === "outline" ? 10 : 6,
+                strokeLineJoin: "round",
+                strokeLineCap: "round",
+                fill: noFill,
+            }));
+        }
+
+        if (hasSelection && pts.length >= 2) {
+            const selectedRuns = [];
+            let currentRun = [];
+            for (let i = 0; i < pts.length; i++) {
+                if (selectedSet.has(i)) {
+                    currentRun.push(pts[i]);
+                } else {
+                    if (currentRun.length >= 2) {
+                        selectedRuns.push(currentRun);
+                    }
+                    currentRun = [];
+                }
+            }
+            if (currentRun.length >= 2) {
+                selectedRuns.push(currentRun);
+            }
+            if (pts.length >= 3 && selectedSet.has(0) && selectedSet.has(pts.length - 1) && distance(pts[0], pts[pts.length - 1]) < 100) {
+                selectedRuns.push([pts[pts.length - 1], pts[0]]);
+            }
+
+            selectedRuns.forEach((run) => {
+                overlay.push(new fabric.Polyline(run, {
+                    stroke: "rgba(28, 124, 125, 0.36)",
+                    strokeWidth: 12,
+                    strokeLineJoin: "round",
+                    strokeLineCap: "round",
+                    fill: noFill,
+                }));
+            });
+        }
+
+        if (pts.length >= 2 && activePoly.kind === "outline") {
+            overlay.push(...buildOutlineSegments(activePoly));
+        } else if (pts.length >= 2 && activePoly.kind === "track") {
+            overlay.push(new fabric.Polyline(pts, {
+                stroke: "slategray",
+                strokeWidth: 1.5,
+                strokeLineJoin: "round",
+                fill: noFill,
+                strokeDashArray: [6, 3],
+            }));
+        }
+
+        if (activePoly.kind === "outline" || activePoly.kind === "track") {
+            const lastIdx = pts.length - 1;
+            const selectedHalos = [];
+            const selectedDots = [];
+
+            pts.forEach((pt, idx) => {
+                const isTail = idx === lastIdx;
+                if (selectedSet.has(idx)) {
+                    const pair = buildSelectedVertex(pt.x, pt.y, true, 8);
+                    selectedHalos.push(pair[0]);
+                    selectedDots.push(pair[1]);
+                    return;
+                }
+
+                const r = isTail ? 3.2 : 1.8;
+                overlay.push(new fabric.Circle({
+                    radius: r,
+                    fill: "#FFFFFF",
+                    stroke: accentColor,
+                    strokeWidth: isTail ? 2 : 1,
+                    opacity: hasSelection ? 0.45 : 0.9,
+                    originX: "center",
+                    originY: "center",
+                    left: pt.x,
+                    top: pt.y,
+                }));
+            });
+
+            overlay.push(...selectedHalos, ...selectedDots);
+        } else {
+            const pt = pts[0];
+            const r = 6;
+            overlay.push(new fabric.Circle({
+                radius: r,
+                fill: noFill,
+                stroke: accentColor,
+                strokeWidth: 1.8,
+                originX: "center",
+                originY: "center",
+                left: pt.x,
+                top: pt.y,
+            }));
+        }
+
+        canvas.add(...overlay);
+        activePolyObjectsRef.current = overlay;
+        bringOverlayToFront(canvas);
+        canvas.requestRenderAll();
+    }, [canvas, polys, activePolyId, selected, drawKind, drawTargetPolyId]);
+
+    React.useEffect(() => {
+        activePointRef.current = activePoint;
+        if (canvas === undefined) return;
+
+        if (activePointObjectsRef.current.length > 0) {
+            canvas.remove(...activePointObjectsRef.current);
+            activePointObjectsRef.current = [];
+        }
+
+        if (activePoint === undefined) {
+            applyActiveLabel(canvas, undefined);
+            canvas.requestRenderAll();
+            return;
+        }
         const x = Number(activePoint.x);
         const y = -Number(activePoint.y);
-
-        // Point dot
-        let pt = new fabric.Circle({
-            radius: activeRadius,
-            fill: "lightseagreen",
-            left: x - activeRadius,
-            top: y - activeRadius,
-        });
-        canvas.add(pt);
-        activePointObjectRef.current = pt;
+        const showSingle = !(Array.isArray(selected) && selected.length > 0);
+        const markers = buildSelectedVertex(x, y, showSingle, 9.5);
+        canvas.add(...markers);
+        activePointObjectsRef.current = markers;
 
         applyActiveLabel(canvas, activePoint);
 
@@ -360,8 +549,7 @@ const Cartograph = ({
             skipNextZoomRef.current = false;
             canvas.requestRenderAll();
         } else {
-            // Zoom to active point
-            zoomPoint(activePoint, .7);
+            zoomPoint(activePoint, 0.7);
         }
     }, [canvas, activePoint]);
 
@@ -377,22 +565,43 @@ const Cartograph = ({
             rubberLineRef.current = undefined;
         }
 
-        if (!drawKind || !drawPoints || drawPoints.length === 0) {
+        if (!drawKind || drawKind === "ping") {
             canvas.requestRenderAll();
             return;
         }
 
-        const stroke = biomeColor(drawBiome);
-        const fill = biomeFillColors[drawBiome] || defaultAreaFill;
-        const pts = drawPoints.map((pt) => ({ x: Number(pt.x), y: -Number(pt.y) }));
+        let anchorPt = null;
+        if (drawTargetPolyId && polys) {
+            const target = polys.find((poly) => poly.id === drawTargetPolyId);
+            if (target && target.points && target.points.length > 0) {
+                const tail = target.points[target.points.length - 1];
+                anchorPt = {
+                    x: Number(tail.x),
+                    y: -Number(tail.y),
+                    biome: tail.biome || "",
+                };
+            }
+        }
+
+        const hasDrawPoints = Boolean(drawPoints && drawPoints.length > 0);
+        if (!hasDrawPoints && !anchorPt) {
+            canvas.requestRenderAll();
+            return;
+        }
+
+        const pts = (drawPoints || []).map((pt) => ({
+            x: Number(pt.x),
+            y: -Number(pt.y),
+            biome: pt.biome !== undefined ? pt.biome : drawBiome,
+        }));
         const created = [];
 
         if (drawKind === "marker") {
             const pt = pts[0];
-            const r = 4;
+            const r = 4.5;
             created.push(new fabric.Circle({
                 radius: r,
-                fill: "lightseagreen",
+                fill: accentColor,
                 stroke: "white",
                 strokeWidth: 1.5,
                 left: pt.x - r,
@@ -403,22 +612,22 @@ const Cartograph = ({
                 const l = new fabric.Text(labelText, {
                     top: pt.y - 17,
                     left: pt.x + 11,
-                    fill: "black",
+                    fill: "#1B2A34",
                     fontFamily: "valheim",
                     fontSize: 20,
                 });
                 const lp = new fabric.Text(`(${drawPoints[0].x}, ${drawPoints[0].y})`, {
                     top: pt.y + 3,
                     left: pt.x + 11,
-                    fill: "darkslategray",
+                    fill: "#566875",
                     fontFamily: "ptserif",
                     fontSize: 11,
                 });
                 const bg = new fabric.Rect({
                     top: pt.y - 17,
                     left: pt.x + 8,
-                    fill: "rgba(255,250,250,.9)",
-                    stroke: "lightseagreen",
+                    fill: "rgba(255,250,250,.94)",
+                    stroke: accentColor,
                     strokeWidth: 2,
                     strokeDashArray: [4, 2],
                     rx: 5,
@@ -430,37 +639,56 @@ const Cartograph = ({
             }
             canvas.add(...created);
             drawObjectsRef.current = created;
+            bringOverlayToFront(canvas);
             canvas.requestRenderAll();
             return;
         }
 
         const isOutline = drawKind === "outline";
-        const lineStroke = isOutline ? stroke : "slategray";
+        const isExtending = Boolean(anchorPt);
 
-        if (isOutline && pts.length >= 3) {
+        if (isOutline && !isExtending && pts.length >= 3) {
+            const fill = areaFillColor(drawPoints);
+            const fallbackFill = (drawBiome && biomeFillColors[drawBiome]) || defaultAreaFill;
             created.push(new fabric.Polygon(pts, {
-                fill: fill,
-                opacity: 0.45,
+                fill: fill === defaultAreaFill && drawPoints.every((pt) => !pt.biome) ? fallbackFill : fill,
+                opacity: 0.4,
                 stroke: noFill,
             }));
         }
 
-        if (pts.length >= 2) {
-            created.push(new fabric.Polyline(pts, {
-                stroke: lineStroke,
-                strokeWidth: isOutline ? 3 : 2,
-                strokeLineJoin: "round",
+        // Draw each draft segment in its own vertex biome color so mid-outline biome switches show live.
+        const chain = anchorPt ? [anchorPt].concat(pts) : pts;
+        for (let i = 1; i < chain.length; i++) {
+            const a = chain[i - 1];
+            const b = chain[i];
+            const segStroke = isOutline ? biomeColor(b.biome) : accentColor;
+            created.push(new fabric.Line([a.x, a.y, b.x, b.y], {
+                stroke: segStroke,
+                strokeWidth: isOutline ? 3.5 : 2.2,
+                strokeLineCap: "round",
                 strokeDashArray: isOutline ? [8, 4] : [6, 3],
-                fill: noFill,
             }));
         }
 
         pts.forEach((pt, idx) => {
-            const isCloseTarget = isOutline && idx === 0 && pts.length >= 3;
-            const r = isCloseTarget ? 5 : 3.5;
+            const isCloseTarget = isOutline && !isExtending && idx === 0 && pts.length >= 3;
+            const r = isCloseTarget ? 5.5 : 3.5;
+            const dotColor = isCloseTarget ? accentColor : (isOutline ? biomeColor(pt.biome) : accentColor);
+            if (isCloseTarget) {
+                created.push(new fabric.Circle({
+                    radius: r + 3.5,
+                    fill: noFill,
+                    stroke: accentColor,
+                    strokeWidth: 1.5,
+                    strokeDashArray: [3, 2],
+                    left: pt.x - (r + 3.5),
+                    top: pt.y - (r + 3.5),
+                }));
+            }
             created.push(new fabric.Circle({
                 radius: r,
-                fill: isCloseTarget ? "lightseagreen" : lineStroke,
+                fill: dotColor,
                 stroke: "white",
                 strokeWidth: 1.5,
                 left: pt.x - r,
@@ -468,10 +696,11 @@ const Cartograph = ({
             }));
         });
 
-        const last = pts[pts.length - 1];
+        const last = chain[chain.length - 1];
+        const rubberStroke = isOutline ? biomeColor(drawBiome) : accentColor;
         const rubber = new fabric.Line([last.x, last.y, last.x, last.y], {
-            stroke: lineStroke,
-            strokeWidth: isOutline ? 2 : 1.5,
+            stroke: rubberStroke,
+            strokeWidth: isOutline ? 2.5 : 1.8,
             strokeDashArray: [4, 4],
             visible: false,
         });
@@ -479,16 +708,14 @@ const Cartograph = ({
         canvas.add(...created, rubber);
         drawObjectsRef.current = created;
         rubberLineRef.current = rubber;
+        bringOverlayToFront(canvas);
         canvas.requestRenderAll();
-    }, [canvas, drawKind, drawPoints, drawBiome, drawLabel]);
+    }, [canvas, polys, drawKind, drawTargetPolyId, drawPoints, drawBiome, drawLabel]);
 
     React.useEffect(() => {
         if (canvas === undefined) return;
         if (pingPoints === undefined || pingPoints.length === 0) return;
 
-        // Remove all existing objects
-        // This fixes double (or worse...) drawing
-        // objects as things change.
         if (pingObjects !== undefined) {
             canvas.remove(...pingObjects);
         }
@@ -498,7 +725,9 @@ const Cartograph = ({
         const circleColors = ["#D14D72", "#FFABAB", "#FCC8D1", "#fcdae0"];
 
         const pings = pingPoints.toReversed().map((pingPoint, i) => {
-            const fade = (opacity - (i * .20));
+            const fade = (opacity - (i * 0.20));
+            const px = Number(pingPoint.x);
+            const py = Number(pingPoint.y);
 
             let center = new fabric.Circle({
                 top: -pingRadius,
@@ -512,8 +741,8 @@ const Cartograph = ({
             });
 
             let rad = pingRadius;
-            let radii = circleColors.slice(i).map((color, i) => {
-                rad = pingRadius * (i + i + 3);
+            let radii = circleColors.slice(i).map((color, ringIdx) => {
+                rad = pingRadius * (ringIdx + ringIdx + 3);
                 return new fabric.Circle({
                     top: -rad,
                     left: -rad,
@@ -527,14 +756,13 @@ const Cartograph = ({
             });
 
             return new fabric.Group([center, ...radii], {
-                top: -pingPoint.y - rad,
-                left: pingPoint.x - rad,
+                top: -py - rad,
+                left: px - rad,
             });
         });
         canvas.add(...pings);
         setPingObjects(pings);
 
-        // Force a single render
         canvas.requestRenderAll();
     }, [canvas, pingPoints]);
 
@@ -542,9 +770,6 @@ const Cartograph = ({
         if (canvas === undefined) return;
         if (otherPingPoints === undefined || otherPingPoints.length === 0) return;
 
-        // Remove all existing objects
-        // This fixes double (or worse...) drawing
-        // objects as things change.
         if (otherPingObjects !== undefined) {
             canvas.remove(...otherPingObjects);
         }
@@ -567,7 +792,7 @@ const Cartograph = ({
                 let name = new fabric.Text(user.name, {
                     top: -5,
                     left: 10,
-                    fill: "black",
+                    fill: "#1B2A34",
                     fontFamily: "valheim",
                     fontSize: 15,
                 });
@@ -576,12 +801,12 @@ const Cartograph = ({
                     top: -y - opr - 5,
                     left: x - opr,
                 });
-            };
-        });
+            }
+            return null;
+        }).filter(Boolean);
         canvas.add(...groups);
         setOtherPingObjects(groups);
 
-        // Force a single render
         canvas.requestRenderAll();
     }, [canvas, otherPingPoints]);
 
@@ -595,7 +820,7 @@ const Cartograph = ({
 
     function zoomWheel(ev) {
         let scale = canvas.getZoom();
-        let d = (ev.deltaY > 0) ? -.05 : .03;
+        let d = (ev.deltaY > 0) ? -0.05 : 0.03;
         let n = scale + d;
         let pt = { x: ev.clientX, y: ev.clientY };
 
@@ -604,7 +829,7 @@ const Cartograph = ({
 
         canvas.zoomToPoint(pt, n);
         canvas.requestRenderAll();
-    };
+    }
 
     React.useEffect(() => {
         if (cRef.current) {
@@ -618,6 +843,13 @@ const Cartograph = ({
         const sy = ev.clientY - rect.top;
         const inv = fabric.util.invertTransform(canvas.viewportTransform);
         return fabric.util.transformPoint(new fabric.Point(sx, sy), inv);
+    }
+
+    function updateCursorReadout(worldPt) {
+        if (!cursorTextRef || !cursorTextRef.current) return;
+        const wx = clampCoord(worldPt.x);
+        const wy = clampCoord(-worldPt.y);
+        cursorTextRef.current.textContent = `${wx}, ${wy}`;
     }
 
     function findLabelAt(cx, cy) {
@@ -638,10 +870,114 @@ const Cartograph = ({
         return null;
     }
 
+    function pointToSegmentDistance(px, py, ax, ay, bx, by) {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+        let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+
+    function findActiveVertexAt(cx, cy) {
+        if (!polys || !activePolyId) return null;
+        const activePoly = polys.find((poly) => poly.id === activePolyId);
+        if (!activePoly || !activePoly.points || activePoly.points.length === 0) return null;
+        if (activePoly.kind !== "outline" && activePoly.kind !== "track") return null;
+
+        const tol = 9 / canvas.getZoom();
+        let bestDist = tol;
+        let bestIdx = -1;
+
+        for (let i = 0; i < activePoly.points.length; i++) {
+            const px = Number(activePoly.points[i].x);
+            const py = -Number(activePoly.points[i].y);
+            const d = Math.hypot(cx - px, cy - py);
+            if (d <= bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+
+        if (bestIdx === -1) return null;
+        return {
+            polyId: activePoly.id,
+            index: bestIdx,
+            point: activePoly.points[bestIdx],
+        };
+    }
+
+    function findPolyPointAt(cx, cy) {
+        if (!polys) return null;
+        const tol = 8 / canvas.getZoom();
+        let bestDist = tol;
+        let bestPoly = null;
+
+        for (let p = 0; p < polys.length; p++) {
+            const poly = polys[p];
+            if ((poly.kind !== "outline" && poly.kind !== "track") || !poly.points || poly.points.length < 2) {
+                continue;
+            }
+            const pts = poly.points;
+            const closed = poly.kind === "outline" && isClosedOutline(pts);
+            const segCount = closed ? pts.length : pts.length - 1;
+
+            for (let i = 0; i < segCount; i++) {
+                const a = pts[i];
+                const b = pts[(i + 1) % pts.length];
+                const ax = Number(a.x);
+                const ay = -Number(a.y);
+                const bx = Number(b.x);
+                const by = -Number(b.y);
+                if (
+                    cx < Math.min(ax, bx) - bestDist ||
+                    cx > Math.max(ax, bx) + bestDist ||
+                    cy < Math.min(ay, by) - bestDist ||
+                    cy > Math.max(ay, by) + bestDist
+                ) {
+                    continue;
+                }
+                const d = pointToSegmentDistance(cx, cy, ax, ay, bx, by);
+                if (d <= bestDist) {
+                    bestDist = d;
+                    bestPoly = poly;
+                }
+            }
+        }
+
+        if (!bestPoly) return null;
+
+        let closestIdx = 0;
+        let closestDist = Infinity;
+        for (let i = 0; i < bestPoly.points.length; i++) {
+            const px = Number(bestPoly.points[i].x);
+            const py = -Number(bestPoly.points[i].y);
+            const d = Math.hypot(cx - px, cy - py);
+            if (d < closestDist) {
+                closestDist = d;
+                closestIdx = i;
+            }
+        }
+
+        return {
+            polyId: bestPoly.id,
+            index: closestIdx,
+            point: bestPoly.points[closestIdx],
+        };
+    }
+
+    function hasInteractiveHit(pt) {
+        if (findLabelAt(pt.x, pt.y)) return true;
+        if (onSelectPoint && (findActiveVertexAt(pt.x, pt.y) || findPolyPointAt(pt.x, pt.y))) return true;
+        return false;
+    }
+
     function isNearFirstDrawPoint(worldPt) {
-        if (drawKind !== "outline" || !drawPoints || drawPoints.length < 3) return false;
+        if (drawKind !== "outline" || drawTargetPolyId || !drawPoints || drawPoints.length < 3) return false;
         const first = { x: Number(drawPoints[0].x), y: -Number(drawPoints[0].y) };
-        return distance(worldPt, first) <= (10 / canvas.getZoom());
+        return distance(worldPt, first) <= (12 / canvas.getZoom());
     }
 
     function updateRubberLine(worldPt, snapToFirst) {
@@ -656,6 +992,7 @@ const Cartograph = ({
 
     function handleMouseDown(ev) {
         if (ev.button !== 0 || !canvas) return;
+        if (ev.shiftKey) ev.preventDefault();
         dragRef.current = {
             down: true,
             startX: ev.clientX,
@@ -698,12 +1035,14 @@ const Cartograph = ({
         if (ev.buttons !== 0) return;
 
         const pt = clientToWorld(ev);
+        updateCursorReadout(pt);
+
         if (drawKind) {
             const closing = isNearFirstDrawPoint(pt);
             cRef.current.style.cursor = closing ? "pointer" : "crosshair";
             updateRubberLine(pt, closing);
         } else {
-            cRef.current.style.cursor = findLabelAt(pt.x, pt.y) ? "pointer" : "grab";
+            cRef.current.style.cursor = hasInteractiveHit(pt) ? "pointer" : "grab";
         }
     }
 
@@ -715,12 +1054,14 @@ const Cartograph = ({
         drag.down = false;
 
         const pt = clientToWorld(ev);
+        updateCursorReadout(pt);
+
         if (wasDrag) {
             if (drawKind) {
                 const closing = isNearFirstDrawPoint(pt);
                 cRef.current.style.cursor = closing ? "pointer" : "crosshair";
             } else {
-                cRef.current.style.cursor = findLabelAt(pt.x, pt.y) ? "pointer" : "grab";
+                cRef.current.style.cursor = hasInteractiveHit(pt) ? "pointer" : "grab";
             }
             return;
         }
@@ -730,8 +1071,8 @@ const Cartograph = ({
                 if (onFinishDraw) onFinishDraw();
                 return;
             }
-            const wx = Math.max(-10000, Math.min(10000, Math.round(pt.x)));
-            const wy = Math.max(-10000, Math.min(10000, Math.round(-pt.y)));
+            const wx = clampCoord(pt.x);
+            const wy = clampCoord(-pt.y);
             if (onAddDrawPoint) onAddDrawPoint(wx, wy);
             return;
         }
@@ -742,13 +1083,32 @@ const Cartograph = ({
             canvas.requestRenderAll();
             if (onSelectPoint) {
                 skipNextZoomRef.current = true;
-                onSelectPoint(hit.polyId, hit.index, hit.point);
+                onSelectPoint(hit.polyId, hit.index, hit.point, ev.shiftKey);
             }
+            return;
+        }
+
+        const pointHit = onSelectPoint ? (findActiveVertexAt(pt.x, pt.y) || findPolyPointAt(pt.x, pt.y)) : null;
+        if (pointHit) {
+            skipNextZoomRef.current = true;
+            onSelectPoint(pointHit.polyId, pointHit.index, pointHit.point, ev.shiftKey);
+            return;
+        }
+
+        if (onClearSelection) {
+            onClearSelection();
         }
     }
 
     function handleDoubleClick(ev) {
-        if (!canvas || drawKind || !onEditPoint) return;
+        if (!canvas) return;
+        if (drawKind) {
+            if (drawKind !== "marker" && drawKind !== "ping" && onFinishDraw) {
+                onFinishDraw();
+            }
+            return;
+        }
+        if (!onEditPoint) return;
         const pt = clientToWorld(ev);
         const hit = findLabelAt(pt.x, pt.y);
         if (hit) {
@@ -759,14 +1119,118 @@ const Cartograph = ({
         }
     }
 
+    function handleContextMenu(ev) {
+        if (!drawKind) return;
+        ev.preventDefault();
+        if (drawKind !== "marker" && drawKind !== "ping" && onUndoDrawPoint) {
+            onUndoDrawPoint();
+        }
+    }
+
     function handleMouseLeave() {
+        if (cursorTextRef && cursorTextRef.current) {
+            cursorTextRef.current.textContent = "X, Z";
+        }
         if (rubberLineRef.current && rubberLineRef.current.visible) {
             rubberLineRef.current.set({ visible: false });
             canvas.requestRenderAll();
         }
     }
 
-    function saveImage() {
+    function getSidebarInset(cw) {
+        const sidebar = document.getElementById("sidebar");
+        if (sidebar && sidebar.classList.contains("sidebar-open")) {
+            const right = sidebar.getBoundingClientRect().right;
+            if (cw - right >= 160) {
+                return Math.max(0, right);
+            }
+        }
+        return 0;
+    }
+
+    React.useEffect(() => {
+        if (!exportImageRef) return;
+        exportImageRef.current = function saveImage() {
+            if (!canvas) return;
+            const link = document.createElement("a");
+            link.href = canvas.toDataURL({
+                multiplier: 4,
+            });
+            link.download = "world.png";
+            link.click();
+            link.remove();
+        };
+    }, [canvas, exportImageRef]);
+
+    React.useEffect(() => {
+        if (!focusPolyRef) return;
+        focusPolyRef.current = function zoomPoly(poly) {
+            if (!canvas || !poly || !poly.points || poly.points.length === 0) return;
+
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let minY = Infinity;
+            let maxY = -Infinity;
+            poly.points.forEach((pt) => {
+                const wx = Number(pt.x);
+                const wy = -Number(pt.y);
+                if (wx < minX) minX = wx;
+                if (wx > maxX) maxX = wx;
+                if (wy < minY) minY = wy;
+                if (wy > maxY) maxY = wy;
+            });
+            if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minY) || !Number.isFinite(maxY)) {
+                return;
+            }
+
+            const cw = canvas.getWidth();
+            const ch = canvas.getHeight();
+            const leftInset = getSidebarInset(cw);
+
+            const availW = Math.max(120, (cw - leftInset) - 128);
+            const availH = Math.max(120, ch - 160);
+            const spanW = maxX - minX;
+            const spanH = maxY - minY;
+            let zm = 0.7;
+            if (spanW > 0) zm = Math.min(zm, availW / spanW);
+            if (spanH > 0) zm = Math.min(zm, availH / spanH);
+            zm = Math.max(0.1, Math.min(0.7, zm));
+
+            const midX = (minX + maxX) / 2;
+            const midY = (minY + maxY) / 2;
+            const viewCenterX = leftInset + (cw - leftInset) / 2;
+            const viewCenterY = ch / 2;
+
+            canvas.setZoom(zm);
+            canvas.setViewportTransform([zm, 0, 0, zm, viewCenterX - midX * zm, viewCenterY - midY * zm]);
+            canvas.requestRenderAll();
+        };
+        return () => {
+            focusPolyRef.current = null;
+        };
+    }, [canvas, focusPolyRef]);
+
+    React.useEffect(() => {
+        if (!resetViewRef) return;
+        resetViewRef.current = function resetView() {
+            if (!canvas) return;
+            const cw = canvas.getWidth();
+            const ch = canvas.getHeight();
+            const leftInset = getSidebarInset(cw);
+            const scale = 0.25;
+            const viewCenterX = leftInset + (cw - leftInset) / 2;
+            const viewCenterY = ch / 2;
+            canvas.setZoom(scale);
+            canvas.setViewportTransform([scale, 0, 0, scale, viewCenterX, viewCenterY]);
+            canvas.requestRenderAll();
+        };
+        return () => {
+            resetViewRef.current = null;
+        };
+    }, [canvas, resetViewRef]);
+
+    function handleSaveImageClick() {
+        if (!canvas) return;
         const link = document.createElement("a");
         link.href = canvas.toDataURL({
             multiplier: 4,
@@ -777,7 +1241,7 @@ const Cartograph = ({
     }
 
     return (
-        <div>
+        <div id="map-wrap">
             <canvas
                 ref={cRef}
                 id="map"
@@ -785,11 +1249,12 @@ const Cartograph = ({
                 onMouseMove={handleMouseMove}
                 onMouseUp={handleMouseUp}
                 onDoubleClick={handleDoubleClick}
+                onContextMenu={handleContextMenu}
                 onMouseLeave={handleMouseLeave}
                 onWheel={zoomWheel}
             />
-            <img id="image" src="images/image.svg" onClick={saveImage} />
-            <div id="debug">count: {canvas && canvas.size()}</div>
+            {!exportImageRef && <img id="image" src="images/image.svg" onClick={handleSaveImageClick} />}
+            {!exportImageRef && <div id="debug">count: {canvas && canvas.size()}</div>}
         </div>
-    )
-}
+    );
+};

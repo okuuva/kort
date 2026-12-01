@@ -108,7 +108,17 @@ ul {
     right: 11px;
     bottom: 25px;
     width: 100px;
+    padding: 0;
+    border: none;
+    background: transparent;
     border-radius: 60px;
+    cursor: pointer;
+}
+
+#compass img {
+    width: 100%;
+    display: block;
+    filter: saturate(50%);
 }
 
 #sidebar {

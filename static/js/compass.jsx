@@ -1,7 +1,13 @@
-const Compass = () => {
+const Compass = ({ onReset }) => {
     return (
-        <div id="compass">
-            <img id="compass" src="/images/compass.png" width="100%" style={{ filter: "saturate(50%)" }} />
-        </div>
+        <button
+            id="compass"
+            type="button"
+            onClick={onReset}
+            title="Reset view to (0, 0)"
+            aria-label="Reset view to world origin (0, 0)"
+        >
+            <img src="/images/compass.png" alt="" />
+        </button>
     );
-}
+};

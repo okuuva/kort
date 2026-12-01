@@ -59,3 +59,7 @@ function distance(p1, p2) {
     const yD = Math.abs(p1.y - p2.y);
     return Math.sqrt(xD * xD + yD * yD);
 }
+
+function clampCoord(value) {
+    return Math.max(-10000, Math.min(10000, Math.round(value)));
+}

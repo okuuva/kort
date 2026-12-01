@@ -1,14 +1,7 @@
-const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActivePoint, getUser, remove, editing, setEditing, selected, setSelected }) => {
+const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActivePoint, getUser, remove, editing, setEditing, selected, setSelected, setLastSelected, onToggleSelect, onFocusPoly }) => {
     const listOpenKey = "list-open";
     const listOpenInit = localStorage.getItem(listOpenKey);
     const [listOpen, setListOpen] = React.useState((listOpenInit === null || listOpenInit === 'true'));
-    const [lastSelected, setLastSelected] = React.useState(null);
-
-    React.useEffect(() => {
-        if (selected.length === 0) {
-            setLastSelected(null);
-        }
-    }, [selected, activePolyId]);
 
     if (polys === undefined) {
         return
@@ -22,41 +15,19 @@ const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActive
         return (activePoint !== undefined && activePoint.x === point.x && activePoint.y === point.y);
     }
 
-    function listliClick(polyId) {
-        if (isActivePoly(polyId)) {
+    function listliClick(poly) {
+        if (isActivePoly(poly.id)) {
             setActivePolyId("");
             return
         }
 
-        setActivePolyId(polyId);
-    }
-
-    function toggleSelect(polyId, index, shiftKey) {
-        const anchor = lastSelected !== null ? lastSelected : (editing && editing.polyId === polyId ? editing.index : null);
-        if (editing) {
-            setEditing(null);
+        setActivePolyId(poly.id);
+        if (activePoint && activePoint.polyId !== poly.id) {
+            setActivePoint(undefined);
         }
-        setSelected(prev => {
-            const next = new Set(prev);
-            const add = !next.has(index);
-            if (shiftKey && anchor !== null) {
-                const start = Math.min(anchor, index);
-                const end = Math.max(anchor, index);
-                for (let idx = start; idx <= end; idx++) {
-                    if (add) {
-                        next.add(idx);
-                    } else {
-                        next.delete(idx);
-                    }
-                }
-            } else if (add) {
-                next.add(index);
-            } else {
-                next.delete(index);
-            }
-            return Array.from(next);
-        });
-        setLastSelected(index);
+        if (onFocusPoly && (poly.kind === "outline" || poly.kind === "track")) {
+            onFocusPoly(poly);
+        }
     }
 
     let newest;
@@ -80,7 +51,8 @@ const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActive
 
         // Get list of points, if active for this poly
         if (showPoints) {
-            const selectedSet = new Set(selected.filter(i => i >= 0 && i < poly.points.length));
+            const isOutline = poly.kind === "outline";
+            const selectedSet = isOutline ? new Set(selected.filter(i => i >= 0 && i < poly.points.length)) : new Set();
 
             points = poly.points.map((point, i) => {
                 const isEditing = editing && editing.polyId === poly.id && editing.index === i;
@@ -96,23 +68,27 @@ const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActive
                         style={pointStyle}
                         className={pointClass}
                         key={i}
-                        onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                        onMouseDown={(e) => { if (isOutline && e.shiftKey) e.preventDefault(); }}
                         onClick={(e) => {
-                            setActivePoint(point);
-                            if (e.shiftKey) {
-                                toggleSelect(poly.id, i, true);
-                            } else {
+                            if (isOutline && e.shiftKey) {
+                                onToggleSelect(poly.id, i, true);
+                                return;
+                            }
+                            setActivePoint(Object.assign({}, point, { polyId: poly.id, index: i }));
+                            if (isOutline) {
                                 setLastSelected(i);
                             }
                         }}
                     >
-                        <input
-                            type="checkbox"
-                            className="pointcheck"
-                            checked={isSelected}
-                            onClick={(e) => { e.stopPropagation(); toggleSelect(poly.id, i, e.shiftKey); }}
-                            onChange={() => {}}
-                        />
+                        {isOutline && (
+                            <input
+                                type="checkbox"
+                                className="pointcheck"
+                                checked={isSelected}
+                                onClick={(e) => { e.stopPropagation(); onToggleSelect(poly.id, i, e.shiftKey); }}
+                                onChange={() => {}}
+                            />
+                        )}
                         <div className={"pointxy"}>({point.x}, {point.y})</div>
                         <div className={"pointlabel"}>{label}</div>
                         <div className={"pointactions"}>
@@ -129,7 +105,7 @@ const PolyList = ({ polys, activePolyId, setActivePolyId, activePoint, setActive
         // Return poly
         return (
             <li key={poly.id}>
-                <div className={"polyitem" + (isActivePoly(poly.id) ? " activepolyitem" : "")} onClick={() => { listliClick(poly.id) }}>
+                <div className={"polyitem" + (isActivePoly(poly.id) ? " activepolyitem" : "")} onClick={() => { listliClick(poly) }}>
                     <div className={"polysize"}>{poly.points.length}</div>
                     <div>{users && users.length > 0 && users[0].name}</div>
                     <div className={"polykind"}>{poly.kind}</div>

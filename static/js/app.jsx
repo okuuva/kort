@@ -16,12 +16,17 @@ const App = () => {
     const [users, setUsers] = React.useState();
     const [editing, setEditing] = React.useState(null);
     const [selected, setSelected] = React.useState([]);
+    const [lastSelected, setLastSelected] = React.useState(null);
     const [drawKind, setDrawKind] = React.useState("");
     const [drawPoints, setDrawPoints] = React.useState([]);
     const [drawBiome, setDrawBiome] = React.useState("");
     const [drawLabel, setDrawLabel] = React.useState("");
     const [drawError, setDrawError] = React.useState("");
     const [drawSaving, setDrawSaving] = React.useState(false);
+
+    const focusPolyRef = React.useRef();
+    const resetViewRef = React.useRef();
+    const pendingSelectPolyRef = React.useRef(null);
 
     const headers = { "Content-Type": "application/json" }
     if (bearer) {
@@ -38,8 +43,19 @@ const App = () => {
 
     React.useEffect(() => {
         setEditing(prev => (prev && prev.polyId === activePolyId) ? prev : null);
-        setSelected([]);
+        if (pendingSelectPolyRef.current === activePolyId) {
+            pendingSelectPolyRef.current = null;
+        } else {
+            setSelected([]);
+            setLastSelected(null);
+        }
     }, [activePolyId]);
+
+    React.useEffect(() => {
+        if (selected.length === 0) {
+            setLastSelected(null);
+        }
+    }, [selected]);
 
     React.useEffect(() => {
         if (activePolyId && polys && !polys.some(poly => poly.id === activePolyId)) {
@@ -329,10 +345,63 @@ const App = () => {
         return filtered;
     }
 
-    function handleSelectPoint(polyId, index, point) {
+    function toggleSelect(polyId, index, shiftKey) {
+        const samePoly = polyId === activePolyId;
+        const anchor = samePoly
+            ? (lastSelected !== null
+                ? lastSelected
+                : (editing && editing.polyId === polyId
+                    ? editing.index
+                    : (activePoint && activePoint.polyId === polyId ? activePoint.index : null)))
+            : null;
+        if (editing) {
+            setEditing(null);
+        }
+        if (activePoint !== undefined) {
+            setActivePoint(undefined);
+        }
+        if (!samePoly) {
+            pendingSelectPolyRef.current = polyId;
+            setActivePolyId(polyId);
+            setSelected([index]);
+            setLastSelected(index);
+            return;
+        }
+        setSelected(prev => {
+            const next = new Set(prev);
+            const add = !next.has(index);
+            if (shiftKey && anchor !== null) {
+                const start = Math.min(anchor, index);
+                const end = Math.max(anchor, index);
+                for (let idx = start; idx <= end; idx++) {
+                    if (add) {
+                        next.add(idx);
+                    } else {
+                        next.delete(idx);
+                    }
+                }
+            } else if (add) {
+                next.add(index);
+            } else {
+                next.delete(index);
+            }
+            return Array.from(next);
+        });
+        setLastSelected(index);
+    }
+
+    function handleSelectPoint(polyId, index, point, shiftKey) {
+        const targetPoly = polys ? polys.find(poly => poly.id === polyId) : null;
+        const isOutline = Boolean(targetPoly && targetPoly.kind === "outline");
+        const selectingOnPoly = isOutline && polyId === activePolyId && selected.length > 0;
+        if (signedIn && isOutline && (shiftKey || selectingOnPoly)) {
+            toggleSelect(polyId, index, Boolean(shiftKey));
+            return;
+        }
         setActivePoint(Object.assign({}, point, { polyId: polyId, index: index }));
         if (signedIn) {
             setActivePolyId(polyId);
+            setLastSelected(isOutline ? index : null);
         }
     }
 
@@ -359,15 +428,16 @@ const App = () => {
     function addDrawPoint(x, y) {
         const sx = String(x);
         const sy = String(y);
+        const ptBiome = drawKind === "outline" ? drawBiome : "";
         setDrawError("");
         if (drawKind === "marker") {
-            setDrawPoints([{ x: sx, y: sy }]);
+            setDrawPoints([{ x: sx, y: sy, biome: "" }]);
             return;
         }
         setDrawPoints(prev => {
             const last = prev[prev.length - 1];
             if (last && last.x === sx && last.y === sy) return prev;
-            return [...prev, { x: sx, y: sy }];
+            return [...prev, { x: sx, y: sy, biome: ptBiome }];
         });
     }
 
@@ -399,7 +469,7 @@ const App = () => {
             pts = drawPoints.map(pt => ({
                 x: pt.x,
                 y: pt.y,
-                biome: drawBiome,
+                biome: drawKind === "outline" ? (pt.biome !== undefined ? pt.biome : drawBiome) : drawBiome,
             }));
             if (drawKind === "outline") {
                 const first = pts[0];
@@ -453,6 +523,29 @@ const App = () => {
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [drawKind, drawPoints, drawBiome, drawLabel, drawSaving]);
 
+    function clearSelection() {
+        if (selected.length > 0) setSelected([]);
+        if (activePoint !== undefined) setActivePoint(undefined);
+        if (activePolyId) setActivePolyId("");
+    }
+
+    React.useEffect(() => {
+        if (drawKind || (!editing && selected.length === 0 && activePoint === undefined && !activePolyId)) return;
+
+        function onEscape(e) {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            if (editing) {
+                setEditing(null);
+            } else {
+                clearSelection();
+            }
+        }
+
+        window.addEventListener("keydown", onEscape);
+        return () => window.removeEventListener("keydown", onEscape);
+    }, [drawKind, editing, selected, activePoint, activePolyId]);
+
     const polyListProps = {
         activePolyId,
         setActivePolyId,
@@ -464,6 +557,11 @@ const App = () => {
         setEditing,
         selected,
         setSelected,
+        setLastSelected,
+        onToggleSelect: toggleSelect,
+        onFocusPoly: (poly) => {
+            if (focusPolyRef.current) focusPolyRef.current(poly);
+        },
     }
 
     const sidebarProps = {
@@ -505,20 +603,31 @@ const App = () => {
             <Cartograph
                 polys={polys}
                 activePoint={activePoint}
+                activePolyId={activePolyId}
+                selected={selected}
                 pingPoints={pingPoints}
                 otherPingPoints={otherPingPoints}
                 getUser={getUser}
                 onSelectPoint={handleSelectPoint}
                 onEditPoint={signedIn ? handleEditPoint : undefined}
+                onClearSelection={() => {
+                    if (editing) return;
+                    clearSelection();
+                }}
                 drawKind={drawKind}
                 drawPoints={drawPoints}
                 drawBiome={drawBiome}
                 drawLabel={drawLabel}
                 onAddDrawPoint={addDrawPoint}
+                onUndoDrawPoint={undoDrawPoint}
                 onFinishDraw={finishDrawing}
+                focusPolyRef={focusPolyRef}
+                resetViewRef={resetViewRef}
             />
             {signedIn && <img id="logout" src="images/xmark.svg" onClick={logout} />}
-            <Compass />
+            <Compass onReset={() => {
+                if (resetViewRef.current) resetViewRef.current();
+            }} />
             {signedIn && <Ping {...pingProps} />}
             {signedIn && <Sidebar {...sidebarProps}>
                 <PolyList polys={polys} {...polyListProps} />

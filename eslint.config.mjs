@@ -20,11 +20,14 @@ export default [
         },
     },
     {
+        files: ["static/js/{app,canvas}.jsx"],
+        languageOptions: { globals: { clampCoord: "readonly" } },
+    },
+    {
         files: ["static/js/canvas.jsx"],
         languageOptions: {
             globals: {
                 fabric: "readonly",
-                intersect: "readonly",
                 distance: "readonly",
                 areaFillColor: "readonly",
                 biomeFillColors: "readonly",
